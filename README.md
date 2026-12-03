@@ -26,9 +26,17 @@ so it runs anywhere a static site runs.
 2. **Order goes to WhatsApp +971 52 230 7573** (team number) via a `wa.me`
    link with the order text ready.
 3. **Staff** — `index.html#/orders`: a Humble Home staff member (NOT the
-   customer) uploads the receipt photo (max 2 MB), reads the deadline date
-   printed **on that receipt** and types that exact date in, then sends the
-   receipt to the customer on WhatsApp.
+   customer) uploads the receipt photo (max 2 MB), types the **sale date**
+   from that receipt, and the deadline fills in automatically as
+   **sale date + 7 days** (confirmed by Sameer, 2026-12-03, from his paper
+   receipts). The 2-day reminder is therefore due on **sale date + 5 days**.
+   If the receipt shows a **written delivery date**, staff enter that
+   instead — it is used as the deadline and the difference from the
+   7-day date is shown on the staff page, never silently overridden
+   (e.g. LPO 1234: sale 2/12/2026, written delivery 7/12/2026 — 5 days,
+   2 days before the 7-day deadline of 9/12/2026). Staff can still change
+   the deadline by hand. Then they send the receipt to the customer on
+   WhatsApp.
 4. **Deadline reminder: ONLY to +971 55 485 0711** (the Humble Home website
    phone), 2 days before the deadline (`deadline − 2 days`). It goes
    nowhere else — NOT to the customer, NOT to the team number. The staff
@@ -62,7 +70,9 @@ No build, no install, no server code. Any static host works.
   phone numbers.
 - The deadline is typed by staff from the receipt photo. Reading it
   automatically would need OCR — not built; receipt layouts vary and OCR
-  misreads dates.
+  misreads dates. The sale date is typed in and the deadline is
+  calculated from it (sale + 7 days); a written delivery date on the
+  receipt overrides it, with the difference shown.
 
 ## Status
 

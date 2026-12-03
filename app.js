@@ -14,6 +14,13 @@
  * - Deadline reminder: ONLY +971 55 485 0711 (digits 971554850711),
  *   the Humble Home website phone. NOT the customer, NOT the team number.
  * - Reminder date = deadline minus 2 days.
+ * - Delivery rule (confirmed by Sameer, 2026-12-03, from his paper
+ *   receipts: Invoice 1244 Naveed 21/11 sofa bed AED 5250; LPO 1234
+ *   2/12 sofa bed 230x180; Invoice 1197 pillow covers AED 250):
+ *   deadline = sale date on the receipt + 7 days, so the reminder
+ *   (deadline − 2 days) = sale date + 5 days. If a receipt shows a
+ *   written delivery date, that written date is used instead and the
+ *   difference from the 7-day date is shown — never silently overridden.
  *
  * Honest limits (kept from the draft, do not claim otherwise):
  * - A wa.me link only opens WhatsApp with text ready. The person still
@@ -29,6 +36,7 @@ var STORAGE_KEY = 'humblehome.order-requests.v1';
 var MAX_REQUESTS = 50;
 var FIRST_ORDER_NUMBER = 1001;
 var REMINDER_DAYS_BEFORE_DEADLINE = 2;
+var DELIVERY_DAYS_FROM_SALE = 7; // deadline = sale date + 7 days
 var MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 
 var TEAM_WHATSAPP_DIGITS = '971522307573'; // +971 52 230 7573
@@ -58,6 +66,52 @@ function reminderDateFor(deadline) {
   if (Number.isNaN(date.getTime())) { return undefined; }
   date.setDate(date.getDate() - REMINDER_DAYS_BEFORE_DEADLINE);
   return toDateInput(date);
+}
+
+/* Deadline = sale date + 7 days. Reminder = deadline − 2 days = sale + 5. */
+function addDays(isoDate, days) {
+  if (!isoDate) { return undefined; }
+  var date = new Date(isoDate + 'T12:00:00');
+  if (Number.isNaN(date.getTime())) { return undefined; }
+  date.setDate(date.getDate() + days);
+  return toDateInput(date);
+}
+
+function deadlineForSaleDate(saleDate) {
+  return addDays(saleDate, DELIVERY_DAYS_FROM_SALE);
+}
+
+function reminderDateForSaleDate(saleDate) {
+  return addDays(saleDate, DELIVERY_DAYS_FROM_SALE - REMINDER_DAYS_BEFORE_DEADLINE);
+}
+
+function daysBetween(a, b) {
+  if (!a || !b) { return undefined; }
+  var da = new Date(a + 'T12:00:00');
+  var db = new Date(b + 'T12:00:00');
+  if (Number.isNaN(da.getTime()) || Number.isNaN(db.getTime())) { return undefined; }
+  return Math.round((db.getTime() - da.getTime()) / 86400000);
+}
+
+/* Human-readable note for how an order's deadline was set. */
+function deadlineNote(order) {
+  if (!order.deadline) { return ''; }
+  if (order.deadlineSource === 'written' && order.saleDate) {
+    var ruleDate = deadlineForSaleDate(order.saleDate);
+    var diff = daysBetween(ruleDate, order.deadline);
+    if (diff === 0) { return 'Written delivery date on the receipt — same as the 7-day rule.'; }
+    if (diff > 0) {
+      return 'Written delivery date on the receipt — ' + diff + ' day' + (diff === 1 ? '' : 's') +
+        ' after the 7-day deadline (' + ruleDate + '). Written date used.';
+    }
+    return 'Written delivery date on the receipt — ' + (-diff) + ' day' + (diff === -1 ? '' : 's') +
+      ' before the 7-day deadline (' + ruleDate + '). Written date used.';
+  }
+  if (order.deadlineSource === '7-day' && order.saleDate) {
+    return 'Sale date ' + order.saleDate + ' + 7 days.';
+  }
+  if (order.deadlineSource === 'manual') { return 'Set by hand (not from the sale date).'; }
+  return '';
 }
 
 function isDueForReminder(order, today) {
@@ -93,6 +147,14 @@ function orderMessage(order) {
 }
 
 function receiptMessage(order) {
+  var deadlineLine;
+  if (order.deadline) {
+    deadlineLine = 'Delivery deadline: ' + order.deadline +
+      (order.saleDate ? ' (sale date ' + order.saleDate + ' + 7 days' +
+        (order.deadlineSource === 'written' ? ' — written delivery date on the receipt used instead' : '') + ')' : '');
+  } else {
+    deadlineLine = 'Delivery deadline: to be confirmed in your quotation.';
+  }
   var lines = [
     'Humble Home — your order receipt',
     'Order: ' + order.id,
@@ -102,9 +164,7 @@ function receiptMessage(order) {
     'Name: ' + order.name,
     'Area: ' + order.area,
     'Price: by quotation after your free consultation visit.',
-    order.deadline
-      ? 'Delivery deadline: ' + order.deadline
-      : 'Delivery deadline: to be confirmed in your quotation.',
+    deadlineLine,
     'We will call you to arrange the free visit. Thank you!',
   ];
   return lines.join('\n');
@@ -220,7 +280,9 @@ function showReceipt(order) {
     ['Name', order.name],
     ['Area', order.area],
     ['Price', 'By quotation after your free consultation visit. No payment now.'],
-    ['Delivery deadline', 'To be confirmed in your quotation.'],
+    ['Delivery deadline', order.deadline
+      ? order.deadline + (order.saleDate ? ' (sale date ' + order.saleDate + ' + 7 days)' : '')
+      : 'To be confirmed in your quotation.'],
   ];
   document.getElementById('receipt-rows').innerHTML = rows.map(function (r) {
     return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>';
@@ -271,16 +333,23 @@ function renderStaff() {
       STATUSES.map(function (s) {
         return '<option value="' + s.id + '"' + (s.id === order.status ? ' selected' : '') + '>' + esc(s.label) + '</option>';
       }).join('') + '</select></p>' +
-      '<p>Deadline (as shown on the receipt): ' +
+      '<p>Sale date (on the receipt): ' +
+      (order.saleDate ? '<strong>' + esc(order.saleDate) + '</strong>' : '<em>not set yet</em>') + '<br>' +
+      'Deadline: ' +
       (order.deadline ? '<strong>' + esc(order.deadline) + '</strong>' : '<em>not set yet</em>') +
-      (reminderDate ? ' · Reminder due: <strong>' + esc(reminderDate) + '</strong> (deadline − 2 days)' : '') +
+      (deadlineNote(order) ? ' · ' + esc(deadlineNote(order)) : '') +
+      (reminderDate ? ' · Reminder due: <strong>' + esc(reminderDate) + '</strong> (deadline − 2 days, sale + 5 days when auto-calculated)' : '') +
       (isDueForReminder(order) ? ' · <span class="due-badge">Reminder due today</span>' : '') +
       (order.reminderSentAt ? ' · Reminder sent: ' + esc(new Date(order.reminderSentAt).toLocaleString('en-GB')) : '') + '</p>' +
       '<div class="staff-steps">' +
       '<label>1. Receipt photo (staff upload, max 2 MB): <input type="file" accept="image/*" class="photo-input"></label>' +
       (order.receiptPhoto ? '<p><img class="receipt-photo" src="' + esc(order.receiptPhoto) + '" alt="Receipt photo for ' + esc(order.id) + '"></p>' : '') +
-      '<label>2. Deadline date, exactly as shown on the receipt: <input type="date" class="deadline-input" value="' + esc(order.deadline || '') + '"></label> ' +
-      '<button type="button" class="btn-outline set-deadline">Set deadline</button>' +
+      '<label>2. Sale date, as shown on the receipt: <input type="date" class="sale-date-input" value="' + esc(order.saleDate || '') + '"></label> ' +
+      '<button type="button" class="btn-outline set-sale-date">Set sale date — deadline = sale + 7 days</button>' +
+      '<label>3. Written delivery date on the receipt (optional — only if the receipt shows one): <input type="date" class="written-date-input" value="' + esc(order.writtenDeadline || '') + '"></label> ' +
+      '<button type="button" class="btn-outline set-written-date">Use written date instead</button>' +
+      '<label>Deadline (auto-filled from the sale date, or the written date above — you can still change it): <input type="date" class="deadline-input" value="' + esc(order.deadline || '') + '"></label> ' +
+      '<button type="button" class="btn-outline set-deadline">Set deadline by hand</button>' +
       '<div class="actions">' +
       '<a class="btn-primary send-receipt" href="' + esc(customerReceiptPhotoLink(order)) + '" target="_blank" rel="noopener">3. Send receipt on WhatsApp</a> ' +
       '<button type="button" class="btn-outline mark-sent">Receipt sent</button> ' +
@@ -316,11 +385,29 @@ function renderStaff() {
       reader.readAsDataURL(file);
       e.target.value = '';
     });
+    card.querySelector('.set-sale-date').addEventListener('click', function () {
+      var value = card.querySelector('.sale-date-input').value;
+      if (!value) { toast('Type the sale date as shown on the receipt first.'); return; }
+      var deadline = deadlineForSaleDate(value);
+      var patch = { saleDate: value, deadline: deadline, deadlineSource: '7-day', writtenDeadline: undefined, reminderSentAt: undefined };
+      updateOrder(order.id, patch);
+      toast('Sale date ' + value + ' set. Deadline auto-filled to ' + deadline + ' (sale + 7 days). Reminder is due ' + reminderDateFor(deadline) + ' (sale + 5 days).');
+      renderStaff();
+    });
+    card.querySelector('.set-written-date').addEventListener('click', function () {
+      var value = card.querySelector('.written-date-input').value;
+      if (!value) { toast('Type the written delivery date from the receipt first.'); return; }
+      var patch = { writtenDeadline: value, deadline: value, deadlineSource: 'written', reminderSentAt: undefined };
+      updateOrder(order.id, patch);
+      var note = order.saleDate ? ' The 7-day deadline would have been ' + deadlineForSaleDate(order.saleDate) + '.' : '';
+      toast('Written delivery date ' + value + ' used as the deadline.' + note + ' Reminder is due ' + reminderDateFor(value) + '.');
+      renderStaff();
+    });
     card.querySelector('.set-deadline').addEventListener('click', function () {
       var value = card.querySelector('.deadline-input').value;
-      if (!value) { toast('Type the deadline date as shown on the receipt first.'); return; }
-      updateOrder(order.id, { deadline: value, reminderSentAt: undefined });
-      toast('Deadline for ' + order.id + ' set to ' + value + ' (as shown on the receipt). Reminder is due ' + reminderDateFor(value) + '.');
+      if (!value) { toast('Type the deadline date first.'); return; }
+      updateOrder(order.id, { deadline: value, deadlineSource: 'manual', reminderSentAt: undefined });
+      toast('Deadline for ' + order.id + ' set by hand to ' + value + '. Reminder is due ' + reminderDateFor(value) + '.');
       renderStaff();
     });
     card.querySelector('.mark-sent').addEventListener('click', function () {
