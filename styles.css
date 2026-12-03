@@ -190,6 +190,29 @@ strong, b { font-weight: 700; color: var(--color-primary); }
 }
 .due-badge { background: var(--color-danger); color: #fff; padding: 3px 10px; border-radius: var(--radius-pill); font-size: 13px; font-weight: 600; }
 
+/* Reminder queue — scheduled reminders, due ones stand out */
+.queue {
+  background: var(--color-white);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-soft);
+  padding: 24px;
+  margin: 20px 0;
+}
+.queue h3 { margin-top: 0; }
+.queue-item { border-top: 1px solid var(--color-divider); padding: 14px 0; }
+.queue-item:first-of-type { border-top: none; }
+.reminder-text {
+  background: var(--color-secondary);
+  padding: 18px;
+  white-space: pre-wrap;
+  font-family: var(--font-family);
+  font-size: 14px;
+  line-height: 1.6;
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+}
+
 /* Staff order cards — white cards on cream, soft shadow */
 .order-card {
   background: var(--color-white);

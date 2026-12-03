@@ -25,8 +25,14 @@
  * Honest limits (kept from the draft, do not claim otherwise):
  * - A wa.me link only opens WhatsApp with text ready. The person still
  *   taps Send. It cannot attach the receipt photo by itself.
- * - The 2-day reminder is flagged on the staff page, not sent by itself.
- *   Full automatic sending needs a WhatsApp Business API account.
+ * - The 2-day reminder is scheduled in a queue on the staff page, not
+ *   sent by itself. Full automatic sending needs a WhatsApp Business
+ *   API account. (Correction, Sameer 2026-12-03: uploading a receipt
+ *   sends NOTHING to +971 55 485 0711. The ONLY message to that number
+ *   is the reminder, due 2 days before the deadline, with ALL the
+ *   order information in it. The queue below makes that rule true:
+ *   no reminder link exists anywhere until the due date, and the
+ *   reminder text carries every order field.)
  * - Orders + receipt photos live in this browser's localStorage only.
  * - The staff page has NO login in this draft — protect it before live.
  *
@@ -367,6 +373,22 @@ function isDueForReminder(order, today) {
   return !!reminderDate && reminderDate <= today && !order.reminderSentAt;
 }
 
+/* Reminder queue status. 'scheduled' = due date is still ahead — the
+ * reminder text exists, but NO link to +971 55 485 0711 is shown for
+ * it anywhere (no message can be sent before the due date). 'due' =
+ * due date reached and not yet sent — the full text + link are shown.
+ * 'sent' = staff marked it sent. 'none' = no deadline yet. */
+function reminderStatusFor(order, today) {
+  today = today || toDateInput(new Date());
+  if (!order.deadline) { return 'none'; }
+  if (order.reminderSentAt) { return 'sent'; }
+  var due = reminderDateFor(order.deadline);
+  if (!due) { return 'none'; }
+  return due <= today ? 'due' : 'scheduled';
+}
+
+function reminderDueDate(order) { return reminderDateFor(order.deadline); }
+
 function waLink(phoneDigits, message) {
   return 'https://wa.me/' + phoneDigits + '?text=' + encodeURIComponent(message);
 }
@@ -424,15 +446,31 @@ function receiptMessage(order) {
   return lines.join('\n');
 }
 
+/* The reminder — the ONLY message ever sent to +971 55 485 0711,
+ * due 2 days before the delivery deadline. It carries ALL the order
+ * information: order number, sale date, deadline, customer name/phone,
+ * item (with size), colour/fabric, total, advance, balance and the
+ * receipt/invoice number. */
 function reminderMessage(order) {
-  var deadline = order.deadline || 'to be confirmed';
-  return [
-    'Reminder: Humble Home order ' + order.id + ' is due in 2 days.',
-    'Service: ' + serviceLabel(order.service) + ' — ' + order.item,
-    'Customer: ' + order.name + ' (' + order.phone + ')',
-    'Delivery deadline: ' + deadline,
-    'Please check the order is ready for delivery and installation.',
-  ].join('\n');
+  var rd = order.receiptDetails || {};
+  var lines = [
+    'Humble Home — delivery reminder (2 days before the deadline)',
+    'Order: ' + order.id,
+  ];
+  if (rd.invoiceNo) { lines.push('Receipt no: ' + rd.invoiceNo); }
+  if (order.saleDate) { lines.push('Sale date: ' + order.saleDate); }
+  lines.push('Delivery deadline: ' + (order.deadline || 'to be confirmed'));
+  lines.push('Customer: ' + order.name + (order.phone ? ' — ' + order.phone : ''));
+  lines.push('Item: ' + order.item);
+  if (rd.colour) { lines.push('Colour: ' + rd.colour); }
+  if (rd.fabric) { lines.push('Fabric: ' + rd.fabric); }
+  lines.push('Service: ' + serviceLabel(order.service));
+  if (order.area) { lines.push('Area: ' + order.area); }
+  if (rd.total !== undefined && rd.total !== null) { lines.push('Total: AED ' + rd.total); }
+  if (rd.advance !== undefined && rd.advance !== null) { lines.push('Advance paid: AED ' + rd.advance); }
+  if (rd.balance !== undefined && rd.balance !== null) { lines.push('Balance: AED ' + rd.balance); }
+  lines.push('Please check the order is ready for delivery and installation.');
+  return lines.join('\n');
 }
 
 function teamOrderLink(order) { return waLink(TEAM_WHATSAPP_DIGITS, orderMessage(order)); }
@@ -554,7 +592,8 @@ function ocrReviewHTML(parsed, forNew, confidenceNote) {
     (parsed.deadline
       ? '<p class="note">Deadline from this: <strong>' + esc(parsed.deadline) + '</strong>' +
         (parsed.deadlineSource === 'written' ? ' (written delivery date on the receipt)' : ' (sale date + 7 days)') +
-        ' · Reminder due <strong>' + esc(parsed.reminderDate || '') + '</strong> (2 days before, only to +971 55 485 0711).</p>'
+        ' · Reminder due <strong>' + esc(parsed.reminderDate || '') + '</strong> (2 days before, only to +971 55 485 0711). ' +
+        'Nothing is sent to that number now — the reminder is only due on that day.</p>'
       : '<p class="note">No sale date was read — add it by hand and the deadline fills in as sale + 7 days.</p>') +
     '<div class="actions">' +
     '<button type="button" class="btn-primary ocr-use">' + (forNew ? 'Check done — create this order' : 'Check done — use these details') + '</button> ' +
@@ -771,6 +810,72 @@ function ocrPanelForOrder(order) {
   return ocrReviewHTML(state.parsed, false, conf);
 }
 
+/* ---------- reminder queue ----------
+ * One place for every saved order's reminder. Each order gets a
+ * reminder due on deadline − 2 days (sale + 5 days when auto-calculated).
+ * - Before the due date: "Scheduled" — due date shown, full text kept
+ *   behind a details toggle, and NO wa.me link to +971 55 485 0711 is
+ *   rendered anywhere for that order. Uploading a receipt, reviewing
+ *   OCR or saving an order creates NO message to that number.
+ * - On/after the due date: "DUE" — the full reminder text (all order
+ *   information) is shown in full, with the one wa.me link to
+ *   +971 55 485 0711 and a "Reminder sent" button.
+ * - After staff mark it sent: "Sent" — no link is shown again.
+ * The customer receipt flow is separate and untouched: staff still send
+ * the receipt to the customer on WhatsApp by tapping, as before. */
+function renderReminderQueue(orders, today) {
+  var box = document.getElementById('reminders-queue');
+  if (!box) { return; }
+  today = today || toDateInput(new Date());
+  var withDeadline = orders.filter(function (o) { return !!o.deadline; });
+  if (!withDeadline.length) {
+    box.innerHTML = '<div class="queue"><h3>Reminder queue</h3>' +
+      '<p class="note">No reminders yet — a reminder is scheduled for each order once its deadline is set (deadline − 2 days, only to +971 55 485 0711). Uploading a receipt sends nothing to that number.</p></div>';
+    return;
+  }
+  var html = '<div class="queue"><h3>Reminder queue — only to +971 55 485 0711</h3>' +
+    '<p class="note">Uploading a receipt sends nothing to this number. The ONLY message to it is the reminder below, on its due day (deadline − 2 days), with all the order information in it. ' +
+    'A link opens WhatsApp with the text ready — staff still tap Send. Truly automatic sending with no tap needs a WhatsApp Business API account, which is not set up.</p>';
+  withDeadline.forEach(function (order) {
+    var status = reminderStatusFor(order, today);
+    var due = reminderDueDate(order);
+    var badge = status === 'due'
+      ? '<span class="due-badge">Reminder DUE today</span>'
+      : status === 'sent'
+        ? '<span class="ocr-badge high">Reminder sent</span>'
+        : '<span class="ocr-badge low">Scheduled</span>';
+    html += '<div class="queue-item">' +
+      '<p><strong>' + esc(order.id) + '</strong> — ' + esc(order.item) + ' · ' + esc(order.name) + '<br>' +
+      'Deadline: <strong>' + esc(order.deadline) + '</strong> · Reminder due: <strong>' + esc(due || '') + '</strong> ' + badge +
+      (status === 'sent' && order.reminderSentAt
+        ? ' · Sent: ' + esc(new Date(order.reminderSentAt).toLocaleString('en-GB')) : '') + '</p>';
+    if (status === 'due') {
+      html += '<pre class="reminder-text">' + esc(reminderMessage(order)) + '</pre>' +
+        '<div class="actions">' +
+        '<a class="btn-primary queue-reminder-link" href="' + esc(reminderLink(order)) +
+        '" target="_blank" rel="noopener">Send reminder now — only to +971 55 485 0711</a> ' +
+        '<button type="button" class="btn-outline queue-mark-reminder" data-order-id="' + esc(order.id) + '">Reminder sent</button>' +
+        '</div>';
+    } else if (status === 'scheduled') {
+      html += '<details class="ocr-raw"><summary>Reminder text (ready — nothing is sent before ' + esc(due || '') + ')</summary><pre>' +
+        esc(reminderMessage(order)) + '</pre></details>';
+    }
+    html += '</div>';
+  });
+  html += '</div>';
+  box.innerHTML = html;
+  var buttons = box.querySelectorAll ? box.querySelectorAll('.queue-mark-reminder') : [];
+  for (var i = 0; i < buttons.length; i++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        updateOrder(btn.getAttribute('data-order-id'), { reminderSentAt: new Date().toISOString() });
+        toast('Reminder marked as sent.');
+        renderStaff();
+      });
+    })(buttons[i]);
+  }
+}
+
 function renderStaff() {
   var orders = loadOrders();
   var list = document.getElementById('orders-list');
@@ -782,6 +887,7 @@ function renderStaff() {
     banner.textContent = due.length + (due.length === 1 ? ' reminder is' : ' reminders are') +
       ' due today — 2 days before the deadline. Reminder goes ONLY to +971 55 485 0711.';
   }
+  renderReminderQueue(orders);
   list.innerHTML = '';
   orders.forEach(function (order) {
     var reminderDate = reminderDateFor(order.deadline);
@@ -805,6 +911,7 @@ function renderStaff() {
       (deadlineNote(order) ? ' · ' + esc(deadlineNote(order)) : '') +
       (reminderDate ? ' · Reminder due: <strong>' + esc(reminderDate) + '</strong> (deadline − 2 days, sale + 5 days when auto-calculated)' : '') +
       (isDueForReminder(order) ? ' · <span class="due-badge">Reminder due today</span>' : '') +
+      (reminderStatusFor(order) === 'scheduled' ? ' · <em>Scheduled — nothing will be sent to +971 55 485 0711 before that day.</em>' : '') +
       (order.reminderSentAt ? ' · Reminder sent: ' + esc(new Date(order.reminderSentAt).toLocaleString('en-GB')) : '') + '</p>' +
       (order.receiptDetails
         ? '<p>On the receipt: ' +
@@ -830,8 +937,12 @@ function renderStaff() {
         : '<p class="note">No customer phone on this order yet — add one (from the receipt, above) to send the receipt on WhatsApp.</p>') +
       '<button type="button" class="btn-outline mark-sent">Receipt sent</button> ' +
       (order.receiptPhoto ? '<button type="button" class="btn-outline download-photo">Download receipt photo</button> ' : '') +
-      (order.deadline ? '<a class="btn-outline reminder-link" href="' + esc(reminderLink(order)) + '" target="_blank" rel="noopener">Send 2-day reminder — only to +971 55 485 0711</a> ' +
-        '<button type="button" class="btn-outline mark-reminder">Reminder sent</button>' : '') +
+      (isDueForReminder(order)
+        ? '<p class="note"><strong>Reminder is DUE today</strong> — this is the only message to +971 55 485 0711 for this order:</p>' +
+          '<pre class="reminder-text">' + esc(reminderMessage(order)) + '</pre>' +
+          '<a class="btn-outline reminder-link" href="' + esc(reminderLink(order)) + '" target="_blank" rel="noopener">Send 2-day reminder — only to +971 55 485 0711</a> ' +
+          '<button type="button" class="btn-outline mark-reminder">Reminder sent</button>'
+        : '') +
       '</div>' +
       '<p class="note">Receipt photo cannot be attached by the link itself: tap the receipt link, then Attach in WhatsApp and pick the same photo, then Send.' +
       (order.receiptSentAt ? ' Receipt sent: ' + esc(new Date(order.receiptSentAt).toLocaleString('en-GB')) + '.' : '') + '</p>' +

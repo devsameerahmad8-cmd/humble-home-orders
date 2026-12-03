@@ -47,8 +47,17 @@ so it runs anywhere a static site runs.
    empty). Then staff send the receipt to the customer on WhatsApp.
 4. **Deadline reminder: ONLY to +971 55 485 0711** (the Humble Home website
    phone), 2 days before the deadline (`deadline − 2 days`). It goes
-   nowhere else — NOT to the customer, NOT to the team number. The staff
-   page flags "Reminder due today" and shows the one reminder link.
+   nowhere else — NOT to the customer, NOT to the team number. **Uploading
+   a receipt sends nothing to that number** (Sameer's correction,
+   2026-12-03): the only message to it is the reminder, on its due day,
+   with ALL the order information in it — order number, sale date,
+   deadline, customer name/phone, item/size/colour/fabric, total,
+   advance, balance and receipt number. The staff page has a **reminder
+   queue** at the top: before the due date each reminder is "Scheduled"
+   (due date shown, no link to that number anywhere); on/after the due
+   date it is "DUE" with the full ready-to-send text and the one
+   `wa.me` link to +971 55 485 0711; after staff tap "Reminder sent"
+   it is "Sent" and the link is gone.
 
 ## Run it
 
@@ -65,10 +74,16 @@ No build, no install, no server code. Any static host works.
 - A `wa.me` link only opens WhatsApp with the text ready. The person
   still taps Send. It cannot attach the receipt photo by itself — staff
   tap the link, then Attach in WhatsApp and pick the same photo, then Send.
-- The 2-day reminder is flagged on the staff page, not sent by itself.
-  Full automatic sending needs a WhatsApp Business API account (Meta Cloud
-  API or a provider such as Twilio) plus a backend that holds the orders
-  and runs a reminder job. Nothing was bought or signed up for.
+- The 2-day reminder is **scheduled in a queue, not sent by itself**.
+  Uploading a receipt sends nothing to +971 55 485 0711 — the only
+  message to that number is the reminder, on its due day, with all the
+  order information in it. On the due day the queue shows the full
+  ready-to-send text and one `wa.me` link; staff still tap Send in
+  WhatsApp. Truly automatic sending with no tap needs a WhatsApp
+  Business API account (Meta Cloud API or a provider such as Twilio)
+  plus a backend that holds the orders and runs a reminder job.
+  Nothing was bought or signed up for — do not claim the reminder
+  sends itself from this static page.
 - Orders and receipt photos live in **this browser's localStorage only**.
   An order placed on a customer's phone does NOT appear on the team's
   computer until orders move to a shared store (e.g. Supabase).
@@ -76,11 +91,11 @@ No build, no install, no server code. Any static host works.
   MUST be protected with a team login (one team email + password,
   server-side). Do not publish it open — it shows customer names and
   phone numbers.
-- The deadline is typed by staff from the receipt photo. Reading it
-  automatically would need OCR — not built; receipt layouts vary and OCR
-  misreads dates. The sale date is typed in and the deadline is
-  calculated from it (sale + 7 days); a written delivery date on the
-  receipt overrides it, with the difference shown.
+- The deadline is read from the receipt photo by OCR (see above) and
+  calculated from the sale date (sale + 7 days); a written delivery
+  date on the receipt overrides it, with the difference shown. Staff
+  can still type or change the sale date / deadline by hand — the
+  manual fields always stay on the page.
 - **Reading a receipt is NOT 100% accurate — built 2026-12-03, see
   `parseReceiptText()` in `app.js`.** The photo is read in the browser by
   Tesseract.js v5 from a CDN, so it needs internet to load; if it cannot
