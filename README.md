@@ -58,6 +58,18 @@ so it runs anywhere a static site runs.
    date it is "DUE" with the full ready-to-send text and the one
    `wa.me` link to +971 55 485 0711; after staff tap "Reminder sent"
    it is "Sent" and the link is gone.
+5. **Automatic sending (built 2026-12-03, needs setup — see
+   `SETUP-AUTOMATIC-REMINDERS.md`):** orders are shared in Firestore
+   (via `/api/orders` — the browser never holds Firebase keys), and a
+   Vercel Cron job (`GET /api/cron/reminders`, daily 04:00 UTC =
+   09:00 PKT) sends each due reminder by itself via the WhatsApp
+   Cloud API as an approved template message
+   (`humble_home_delivery_reminder`) to +971 55 485 0711, then marks
+   it Sent so it is never sent twice. No tap, no click by staff.
+   Env vars needed in Vercel: `FIREBASE_SERVICE_ACCOUNT_JSON`,
+   `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`,
+   `WHATSAPP_ACCESS_TOKEN` (permanent token from a Meta system user),
+   `CRON_SECRET`. No token or secret is in this repo.
 
 ## Run it
 
@@ -67,26 +79,38 @@ python3 -m http.server 8000
 # open http://localhost:8000/#/orders (staff)
 ```
 
-No build, no install, no server code. Any static host works.
+Locally, `/api/*` is not served by the static server, so
+`/api/config` says "not configured" and the app works on
+localStorage only — that is the expected fallback. The API runs on
+Vercel (serverless functions in `api/`, cron in `vercel.json`).
+
+```bash
+npm test   # reminder / due-date / template tests (api/_lib/*)
+```
 
 ## Honest limits — what is NOT automatic yet
 
 - A `wa.me` link only opens WhatsApp with the text ready. The person
   still taps Send. It cannot attach the receipt photo by itself — staff
   tap the link, then Attach in WhatsApp and pick the same photo, then Send.
-- The 2-day reminder is **scheduled in a queue, not sent by itself**.
+- **Automatic sending works only after the setup in
+  `SETUP-AUTOMATIC-REMINDERS.md` is done** (Firestore service account
+  + WhatsApp Cloud API credentials in Vercel env vars + the template
+  approved by Meta + the sender number registered on the Cloud API).
+  Until then the 2-day reminder is **scheduled in a queue, not sent
+  by itself** — on the due day the queue shows the full ready-to-send
+  text and one `wa.me` link; staff still tap Send in WhatsApp.
   Uploading a receipt sends nothing to +971 55 485 0711 — the only
   message to that number is the reminder, on its due day, with all the
-  order information in it. On the due day the queue shows the full
-  ready-to-send text and one `wa.me` link; staff still tap Send in
-  WhatsApp. Truly automatic sending with no tap needs a WhatsApp
-  Business API account (Meta Cloud API or a provider such as Twilio)
-  plus a backend that holds the orders and runs a reminder job.
-  Nothing was bought or signed up for — do not claim the reminder
-  sends itself from this static page.
-- Orders and receipt photos live in **this browser's localStorage only**.
+  order information in it. Nothing was bought or signed up for — the
+  code is built, the Meta/Firebase setup is still needed before it
+  can send by itself.
+- Orders and receipt photos live in **this browser's localStorage only
+  until the shared store is set up** (step 1 of the setup guide).
   An order placed on a customer's phone does NOT appear on the team's
-  computer until orders move to a shared store (e.g. Supabase).
+  computer until then. Receipt photos are NEVER sent to the shared
+  store (Firestore documents cap at 1 MB, photos can be 2 MB) — they
+  stay in the staff browser only.
 - **The staff page has NO login in this draft.** Before it goes live it
   MUST be protected with a team login (one team email + password,
   server-side). Do not publish it open — it shows customer names and

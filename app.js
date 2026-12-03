@@ -25,15 +25,20 @@
  * Honest limits (kept from the draft, do not claim otherwise):
  * - A wa.me link only opens WhatsApp with text ready. The person still
  *   taps Send. It cannot attach the receipt photo by itself.
- * - The 2-day reminder is scheduled in a queue on the staff page, not
- *   sent by itself. Full automatic sending needs a WhatsApp Business
- *   API account. (Correction, Sameer 2026-12-03: uploading a receipt
- *   sends NOTHING to +971 55 485 0711. The ONLY message to that number
- *   is the reminder, due 2 days before the deadline, with ALL the
- *   order information in it. The queue below makes that rule true:
- *   no reminder link exists anywhere until the due date, and the
- *   reminder text carries every order field.)
- * - Orders + receipt photos live in this browser's localStorage only.
+ * - The 2-day reminder is scheduled in a queue on the staff page, and
+ *   sends itself automatically once the setup in
+ *   SETUP-AUTOMATIC-REMINDERS.md is done (Firestore store + Vercel
+ *   Cron + WhatsApp Cloud API template). Until that setup is done the
+ *   queue is the fallback: staff tap Send on the due day. (Correction,
+ *   Sameer 2026-12-03: uploading a receipt sends NOTHING to
+ *   +971 55 485 0711. The ONLY message to that number is the reminder,
+ *   due 2 days before the deadline, with ALL the order information in
+ *   it. The queue below makes that rule true: no reminder link exists
+ *   anywhere until the due date, and the reminder text carries every
+ *   order field.)
+ * - Orders + receipt photos live in this browser's localStorage only
+ *   until the shared store is set up (see SETUP-AUTOMATIC-REMINDERS.md).
+ *   Receipt photos are never sent to the shared store (1 MB limit).
  * - The staff page has NO login in this draft — protect it before live.
  *
  * Receipt OCR (added 2026-12-03, Sameer's "only upload the receipt"):
@@ -501,6 +506,71 @@ function loadOrders() {
 
 function saveOrders(orders) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(orders)); } catch (e) { /* storage full — photo too large */ }
+  syncAllOrdersToCloud(orders);
+}
+
+/* ---------- shared store (cloud) ----------
+ * Orders used to live in this browser's localStorage ONLY — a server
+ * can never see them, so automatic sending was impossible. When the
+ * shared store is set up (Firestore via /api/orders, see
+ * SETUP-AUTOMATIC-REMINDERS.md), every save is also sent to the
+ * server, and on load the browser merges the server's orders in, so
+ * an order placed on a customer's phone appears on the team's
+ * computer. Until it is set up (/api/config says cloudConfigured:
+ * false), everything below is a no-op and localStorage is the only
+ * store — the app keeps working exactly as before.
+ * The receipt PHOTO is never sent to the server: Firestore documents
+ * cap at 1 MB and photos can be 2 MB, so the photo stays in this
+ * browser only. */
+var cloudStatus = { checked: false, enabled: false, auto: false, templateName: 'humble_home_delivery_reminder' };
+
+function cloudOrderForSync(order) {
+  var copy = Object.assign({}, order);
+  delete copy.receiptPhoto; // photo stays local only (see above)
+  return copy;
+}
+
+function syncAllOrdersToCloud(orders) {
+  if (!cloudStatus.enabled) { return; }
+  try {
+    fetch('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orders: (orders || []).map(cloudOrderForSync) }),
+      keepalive: true,
+    }).catch(function () { /* localStorage is the fallback — a failed sync must not block the page */ });
+  } catch (e) { /* same — never block on sync */ }
+}
+
+function fetchCloudStatus() {
+  return fetch('/api/config', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (cfg) {
+    cloudStatus = {
+      checked: true,
+      enabled: !!cfg.cloudConfigured,
+      auto: !!cfg.autoReminders,
+      templateName: cfg.templateName || 'humble_home_delivery_reminder',
+    };
+    return cloudStatus;
+  }).catch(function () { cloudStatus.checked = true; return cloudStatus; });
+}
+
+function loadOrdersFromCloud() {
+  if (!cloudStatus.enabled) { return Promise.resolve(loadOrders()); }
+  return fetch('/api/orders', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (data) {
+    var cloud = Array.isArray(data.orders) ? data.orders.filter(isOrderRequest) : [];
+    if (!cloud.length) { return loadOrders(); }
+    var local = loadOrders();
+    var byId = {};
+    local.forEach(function (o) { byId[o.id] = o; });
+    cloud.forEach(function (o) {
+      var existing = byId[o.id];
+      if (!existing || (o.updatedAt || '') >= (existing.updatedAt || '')) { byId[o.id] = o; }
+    });
+    var merged = Object.keys(byId).map(function (k) { return byId[k]; })
+      .sort(function (a, b) { return b.number - a.number; }).slice(0, MAX_REQUESTS);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(merged)); } catch (e) { /* storage full */ }
+    return merged;
+  }).catch(function () { return loadOrders(); });
 }
 
 function placeOrder(details) {
@@ -511,6 +581,7 @@ function placeOrder(details) {
     id: 'HH-' + number,
     number: number,
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
     status: 'new',
     service: details.service,
     item: details.item.trim(),
@@ -529,7 +600,7 @@ function placeOrder(details) {
 
 function updateOrder(id, patch) {
   var orders = loadOrders().map(function (o) {
-    return o.id === id ? Object.assign({}, o, patch) : o;
+    return o.id === id ? Object.assign({}, o, patch, { updatedAt: new Date().toISOString() }) : o;
   });
   saveOrders(orders);
   return orders.find(function (o) { return o.id === id; });
@@ -686,6 +757,7 @@ function createReceiptOrder(values, parsed, photoDataUrl, photoName) {
     id: 'HH-' + number,
     number: number,
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
     status: 'new',
     service: values.service || parsed.service || 'furniture',
     item: (values.item || '').trim() || 'Order from receipt',
@@ -833,9 +905,13 @@ function renderReminderQueue(orders, today) {
       '<p class="note">No reminders yet — a reminder is scheduled for each order once its deadline is set (deadline − 2 days, only to +971 55 485 0711). Uploading a receipt sends nothing to that number.</p></div>';
     return;
   }
+  var autoNote = !cloudStatus.checked ? '' :
+    cloudStatus.auto
+      ? '<strong>Automatic sending is ON</strong> — due reminders are sent by themselves at 09:00 PKT to +971 55 485 0711, no tap needed. The link below is only a fallback if the automatic send failed. '
+      : 'Automatic sending is <strong>not set up yet</strong> — a link opens WhatsApp with the text ready and staff still tap Send. See SETUP-AUTOMATIC-REMINDERS.md for the WhatsApp Business API setup. ';
   var html = '<div class="queue"><h3>Reminder queue — only to +971 55 485 0711</h3>' +
-    '<p class="note">Uploading a receipt sends nothing to this number. The ONLY message to it is the reminder below, on its due day (deadline − 2 days), with all the order information in it. ' +
-    'A link opens WhatsApp with the text ready — staff still tap Send. Truly automatic sending with no tap needs a WhatsApp Business API account, which is not set up.</p>';
+    '<p class="note">' + autoNote +
+    'Uploading a receipt sends nothing to this number. The ONLY message to it is the reminder below, on its due day (deadline − 2 days), with all the order information in it.</p>';
   withDeadline.forEach(function (order) {
     var status = reminderStatusFor(order, today);
     var due = reminderDueDate(order);
@@ -848,7 +924,8 @@ function renderReminderQueue(orders, today) {
       '<p><strong>' + esc(order.id) + '</strong> — ' + esc(order.item) + ' · ' + esc(order.name) + '<br>' +
       'Deadline: <strong>' + esc(order.deadline) + '</strong> · Reminder due: <strong>' + esc(due || '') + '</strong> ' + badge +
       (status === 'sent' && order.reminderSentAt
-        ? ' · Sent: ' + esc(new Date(order.reminderSentAt).toLocaleString('en-GB')) : '') + '</p>';
+        ? ' · Sent: ' + esc(new Date(order.reminderSentAt).toLocaleString('en-GB')) +
+          (order.reminderSentVia === 'whatsapp-cloud-api-auto' ? ' (sent automatically by WhatsApp)' : ' (marked sent by staff)') : '') + '</p>';
     if (status === 'due') {
       html += '<pre class="reminder-text">' + esc(reminderMessage(order)) + '</pre>' +
         '<div class="actions">' +
@@ -868,7 +945,7 @@ function renderReminderQueue(orders, today) {
   for (var i = 0; i < buttons.length; i++) {
     (function (btn) {
       btn.addEventListener('click', function () {
-        updateOrder(btn.getAttribute('data-order-id'), { reminderSentAt: new Date().toISOString() });
+        updateOrder(btn.getAttribute('data-order-id'), { reminderSentAt: new Date().toISOString(), reminderSentVia: 'manual' });
         toast('Reminder marked as sent.');
         renderStaff();
       });
@@ -1232,3 +1309,10 @@ document.getElementById('order-form').addEventListener('submit', function (e) {
 window.addEventListener('hashchange', showPage);
 bindNewReceiptUpload();
 showPage();
+// Shared store + automatic reminders: check /api/config, then pull
+// any orders the team saved on another device. Until the cloud store
+// is set up this is a no-op and the app works on localStorage alone.
+fetchCloudStatus().then(function () {
+  if (!cloudStatus.enabled) { return; }
+  return loadOrdersFromCloud();
+}).then(function () { showPage(); }).catch(function () { /* localStorage fallback */ });
