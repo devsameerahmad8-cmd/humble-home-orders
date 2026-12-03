@@ -205,6 +205,40 @@ strong, b { font-weight: 700; color: var(--color-primary); }
 .receipt-photo { max-width: 100%; max-height: 320px; border: 1px solid var(--color-divider); border-radius: var(--radius-sm); }
 .status-select { padding: 8px; font: inherit; border: 1px solid var(--color-divider); border-radius: var(--radius-sm); }
 .limits { border-top: 1px solid var(--color-divider); padding-top: 20px; margin-top: 32px; font-size: 14px; color: var(--color-text); }
+/* Receipt OCR review — cream panel, same brand tokens */
+.ocr-review {
+  background: var(--color-secondary);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm);
+  padding: 18px;
+  margin: 16px 0;
+}
+.ocr-review h4 { margin: 0 0 8px; font-size: 20px; }
+.ocr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+.ocr-field label { display: block; font-size: 13px; font-weight: 600; color: var(--color-primary); }
+.ocr-field input, .ocr-field select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  color: var(--color-primary);
+  background: var(--color-white);
+}
+.ocr-field input:focus, .ocr-field select:focus { outline: none; border-color: var(--color-accent); box-shadow: 0 0 0 3px rgba(162, 123, 53, 0.15); }
+.ocr-field input.ocr-missing { border-color: var(--color-danger); background: #fdf0f0; }
+.ocr-badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: var(--radius-pill); margin-left: 6px; }
+.ocr-badge.high { background: #e6f4ea; color: #137333; }
+.ocr-badge.low { background: #fef7e0; color: #7a5b00; }
+.ocr-badge.missing { background: #fdf0f0; color: var(--color-danger); }
+.ocr-status { font-weight: 600; color: var(--color-primary); }
+.ocr-raw { margin-top: 12px; font-size: 12px; }
+.ocr-raw summary { cursor: pointer; font-weight: 600; color: var(--color-primary); }
+.ocr-raw pre { white-space: pre-wrap; background: var(--color-white); border: 1px solid var(--color-divider); border-radius: var(--radius-sm); padding: 12px; color: var(--color-text); }
+#new-receipt-card label { display: block; margin: 14px 0; font-weight: 600; font-size: 13px; color: var(--color-primary); }
+#new-receipt-card input[type="file"] { font-weight: 400; margin-left: 6px; }
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
   background: var(--color-primary); color: #fff; padding: 14px 20px;
@@ -213,6 +247,7 @@ strong, b { font-weight: 700; color: var(--color-primary); }
 }
 @media (max-width: 640px) {
   .form-grid { grid-template-columns: 1fr; }
+  .ocr-grid { grid-template-columns: 1fr; }
   .site-header h1 { font-size: 24px; }
   h2 { font-size: 24px; }
   #order-form-wrap, #order-receipt { padding: 20px; }

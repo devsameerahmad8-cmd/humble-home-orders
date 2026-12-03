@@ -26,17 +26,25 @@ so it runs anywhere a static site runs.
 2. **Order goes to WhatsApp +971 52 230 7573** (team number) via a `wa.me`
    link with the order text ready.
 3. **Staff** — `index.html#/orders`: a Humble Home staff member (NOT the
-   customer) uploads the receipt photo (max 2 MB), types the **sale date**
-   from that receipt, and the deadline fills in automatically as
+   customer) **just uploads the receipt photo** — the app reads it in the
+   browser with Tesseract.js (CDN) and auto-fills the sale date, invoice
+   number, customer name and mobile, item, total, advance and balance.
+   Staff see what was read in a **"Check what was read" panel, fix any
+   wrong value, then tap "Use these details"** — nothing is sent to the
+   customer with unreviewed values. The deadline fills in as
    **sale date + 7 days** (confirmed by Sameer, 2026-12-03, from his paper
-   receipts). The 2-day reminder is therefore due on **sale date + 5 days**.
-   If the receipt shows a **written delivery date**, staff enter that
-   instead — it is used as the deadline and the difference from the
-   7-day date is shown on the staff page, never silently overridden
-   (e.g. LPO 1234: sale 2/12/2026, written delivery 7/12/2026 — 5 days,
-   2 days before the 7-day deadline of 9/12/2026). Staff can still change
-   the deadline by hand. Then they send the receipt to the customer on
-   WhatsApp.
+   receipts), so the 2-day reminder is due on **sale date + 5 days**.
+   If the receipt shows a **written delivery date**, that is used instead
+   and the difference from the 7-day date is shown, never silently
+   overridden (e.g. LPO 1234: sale 2/12/2026, written delivery 7/12/2026 —
+   5 days, 2 days before the 7-day deadline of 9/12/2026). **The manual
+   fields stay on every order card below the auto-read panel** — staff can
+   always type or correct any field by hand, and if the auto-read cannot
+   work (offline, unclear photo) the manual fields are the fallback.
+   Walk-in / paper-only orders: the "Add an order from a receipt photo"
+   card at the top of the staff page creates a new order from a photo
+   alone (email and area are often not on the receipt, so they may stay
+   empty). Then staff send the receipt to the customer on WhatsApp.
 4. **Deadline reminder: ONLY to +971 55 485 0711** (the Humble Home website
    phone), 2 days before the deadline (`deadline − 2 days`). It goes
    nowhere else — NOT to the customer, NOT to the team number. The staff
@@ -73,6 +81,18 @@ No build, no install, no server code. Any static host works.
   misreads dates. The sale date is typed in and the deadline is
   calculated from it (sale + 7 days); a written delivery date on the
   receipt overrides it, with the difference shown.
+- **Reading a receipt is NOT 100% accurate — built 2026-12-03, see
+  `parseReceiptText()` in `app.js`.** The photo is read in the browser by
+  Tesseract.js v5 from a CDN, so it needs internet to load; if it cannot
+  load, the staff page falls back to the manual fields. Printed headers,
+  dates and numbers read best; **handwritten names, items and amounts are
+  often misread** — the parser was tested on the text of Sameer's 3 real
+  receipts (Invoice 1244, LPO 1234, Invoice 1197 — 54 parser checks pass),
+  but real OCR of handwriting will be worse than those typed texts.
+  That is why the review step is mandatory, low-confidence and empty
+  fields are highlighted, and nothing is sent with unreviewed values.
+  Sameer will tell the team to write clearly on the receipts so the
+  auto-read works better. The manual fields always stay on the page.
 
 ## Status
 

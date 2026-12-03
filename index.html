@@ -97,12 +97,20 @@
     <h2>Orders — staff</h2>
     <p class="warning"><strong>Staff only.</strong> This page has no login yet and shows customer names and phone numbers. Do not publish it open — protect it with a team login before it goes live.</p>
     <p id="due-banner" class="due-banner" hidden></p>
-    <p class="hint">For each order: (1) upload the receipt photo, (2) type the sale date from that receipt — the deadline fills in automatically as sale date + 7 days, (3) if the receipt shows a written delivery date, enter it instead and the difference from the 7-day date is shown, (4) send the receipt to the customer on WhatsApp. The 2-day reminder (sale + 5 days when auto-calculated) goes <strong>only</strong> to +971 55 485 0711 (the Humble Home website phone) — nowhere else, never to the customer.</p>
+    <p class="hint">Just upload the receipt photo — the app reads the sale date, invoice number, customer, item and amounts from it and shows you what it read. Check it, fix anything wrong, then tap "Use these details". The deadline fills in as sale date + 7 days, the reminder as sale + 5 days. <strong>The manual fields stay below on every order</strong> — you can always type or fix any field by hand, and if the auto-read cannot work (no internet, unclear handwriting) the manual fields are the fallback. The 2-day reminder (sale + 5 days when auto-calculated) goes <strong>only</strong> to +971 55 485 0711 (the Humble Home website phone) — nowhere else, never to the customer.</p>
+    <div class="order-card" id="new-receipt-card">
+      <h3>Add an order from a receipt photo</h3>
+      <p>For walk-in / paper-only orders with no online order: just upload the receipt photo. The app reads it, shows you what it read, and you check it before the order is created. Nothing is sent to the customer until you confirm.</p>
+      <p class="note">Handwriting is not read perfectly — printed dates and numbers read best. Sameer will tell the team to write clearly on the receipts so the auto-read works better. Always check the details below.</p>
+      <label>Receipt photo (max 2 MB): <input type="file" id="new-receipt-photo" accept="image/*"></label>
+      <p id="new-receipt-status" class="note" hidden></p>
+      <div id="new-receipt-review"></div>
+    </div>
     <div id="orders-list"></div>
     <p id="orders-empty" class="note">No orders yet in this browser. Orders placed here are stored in this browser only.</p>
   </section>
 
-  <p class="limits"><strong>Honest limits:</strong> WhatsApp links only open a chat with the text ready — you still tap Send, and a link cannot attach the receipt photo by itself (staff: tap Attach in WhatsApp and pick the same photo). The 2-day reminder is flagged here, not sent automatically — full automatic sending needs a WhatsApp Business API account. Orders live in this browser's localStorage only; an order placed on a customer's phone does not appear on the team's computer until orders move to a shared store.</p>
+  <p class="limits"><strong>Honest limits:</strong> WhatsApp links only open a chat with the text ready — you still tap Send, and a link cannot attach the receipt photo by itself (staff: tap Attach in WhatsApp and pick the same photo). The 2-day reminder is flagged here, not sent automatically — full automatic sending needs a WhatsApp Business API account. Orders live in this browser's localStorage only; an order placed on a customer's phone does not appear on the team's computer until orders move to a shared store. <strong>Reading a receipt is not perfect:</strong> the photo is read in your browser by Tesseract.js (it needs internet to load). Printed dates and numbers read best; handwritten names, items and amounts are often misread — that is why every value must be checked in the review step, and why the manual fields always stay on the page. If the read fails, type the details by hand.</p>
 </main>
 
 <div id="toast" class="toast" hidden></div>
