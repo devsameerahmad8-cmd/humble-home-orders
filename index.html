@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Humble Home Orders — Place an order</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="container">
+    <h1>Humble Home <span>Orders</span></h1>
+    <p class="tagline">Made-to-measure furniture, curtains and marble — Dubai</p>
+    <nav>
+      <a href="#/order" id="nav-order">Place an order</a>
+      <a href="#/orders" id="nav-orders">Staff orders</a>
+    </nav>
+  </div>
+</header>
+
+<main class="container">
+  <!-- Customer order page -->
+  <section id="page-order">
+    <div id="order-form-wrap">
+      <h2>Place an order</h2>
+      <p>Tell us what you need. We visit for a free consultation, measure your space and send you a clear quotation. You pay nothing now — the price and the delivery deadline are agreed in the quotation, after you approve it.</p>
+      <ol class="steps">
+        <li>You place the order here and get a receipt with your order number.</li>
+        <li>The order goes to our team on WhatsApp.</li>
+        <li>We call you to arrange the free visit and send your quotation.</li>
+        <li>The delivery deadline is the date shown on your receipt, set by our team.</li>
+      </ol>
+      <form id="order-form" novalidate>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="order-service">Service *</label>
+            <select id="order-service" required>
+              <option value="furniture">Furniture</option>
+              <option value="curtains">Curtains</option>
+              <option value="marble">Marble</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="order-item">What do you need? *</label>
+            <input id="order-item" type="text" placeholder="e.g. L-shaped sofa, beige fabric" maxlength="200" required>
+          </div>
+          <div class="form-group">
+            <label for="order-name">Your name *</label>
+            <input id="order-name" type="text" autocomplete="name" maxlength="100" required>
+          </div>
+          <div class="form-group">
+            <label for="order-phone">WhatsApp number *</label>
+            <input id="order-phone" type="tel" autocomplete="tel" placeholder="+971 …" maxlength="20" required>
+          </div>
+          <div class="form-group">
+            <label for="order-email">Email *</label>
+            <input id="order-email" type="email" autocomplete="email" maxlength="100" required>
+          </div>
+          <div class="form-group">
+            <label for="order-area">Area in Dubai *</label>
+            <input id="order-area" type="text" placeholder="e.g. International City" maxlength="100" required>
+          </div>
+          <div class="form-group">
+            <label for="order-visit">Preferred free-visit date (optional)</label>
+            <input id="order-visit" type="date">
+          </div>
+          <div class="form-group">
+            <label for="order-notes">Notes (optional)</label>
+            <textarea id="order-notes" rows="3" placeholder="Size, colour, fabric — anything that helps." maxlength="500"></textarea>
+          </div>
+        </div>
+        <p class="form-error" id="order-error" hidden>Please fill in all the required fields.</p>
+        <button class="btn-primary" type="submit">Place order — no payment now</button>
+      </form>
+    </div>
+
+    <div id="order-receipt" hidden>
+      <p class="notice">Thank you. Your order has been received.</p>
+      <h2>Your receipt — <span id="receipt-id"></span></h2>
+      <dl class="receipt-rows" id="receipt-rows"></dl>
+      <pre class="receipt-text" id="receipt-text"></pre>
+      <div class="actions">
+        <a class="btn-primary" id="receipt-team-link" href="#" target="_blank" rel="noopener">Send order to Humble Home on WhatsApp</a>
+        <a class="btn-outline" id="receipt-self-link" href="#" target="_blank" rel="noopener">Send my receipt to my WhatsApp</a>
+        <button class="btn-outline" type="button" id="receipt-copy">Copy receipt</button>
+        <a class="btn-plain" href="#/order" id="receipt-new">Place another order</a>
+      </div>
+      <p class="note">WhatsApp opens with the message ready — tap Send in WhatsApp to deliver it. The order was also emailed to the team.</p>
+    </div>
+  </section>
+
+  <!-- Staff page -->
+  <section id="page-orders" hidden>
+    <h2>Orders — staff</h2>
+    <p class="warning"><strong>Staff only.</strong> This page has no login yet and shows customer names and phone numbers. Do not publish it open — protect it with a team login before it goes live.</p>
+    <p id="due-banner" class="due-banner" hidden></p>
+    <p class="hint">For each order: (1) upload the receipt photo, (2) type the deadline date exactly as shown on that receipt, (3) send the receipt to the customer on WhatsApp. The 2-day reminder goes <strong>only</strong> to +971 55 485 0711 (the Humble Home website phone) — nowhere else.</p>
+    <div id="orders-list"></div>
+    <p id="orders-empty" class="note">No orders yet in this browser. Orders placed here are stored in this browser only.</p>
+  </section>
+
+  <p class="limits"><strong>Honest limits:</strong> WhatsApp links only open a chat with the text ready — you still tap Send, and a link cannot attach the receipt photo by itself (staff: tap Attach in WhatsApp and pick the same photo). The 2-day reminder is flagged here, not sent automatically — full automatic sending needs a WhatsApp Business API account. Orders live in this browser's localStorage only; an order placed on a customer's phone does not appear on the team's computer until orders move to a shared store.</p>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
