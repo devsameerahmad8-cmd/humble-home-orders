@@ -1088,9 +1088,6 @@ function teamOrderLink(order) { return waLink(TEAM_WHATSAPP_DIGITS, orderMessage
 function customerReceiptLink(order) { return waLink(order.phoneDigits, receiptMessage(order)); }
 /* Reminder link — ONLY to +971 55 485 0711. No customer reminder link exists. */
 function reminderLink(order) { return waLink(REMINDER_WHATSAPP_DIGITS, reminderMessage(order)); }
-function customerReceiptPhotoLink(order) {
-  return waLink(order.phoneDigits, receiptMessage(order) + '\n\nYour receipt photo is attached in this chat.');
-}
 
 /* ---------- storage ---------- */
 
@@ -1465,8 +1462,12 @@ function showReceipt(order) {
  *   information) is shown in full, with the one wa.me link to
  *   +971 55 485 0711 and a "Reminder sent" button.
  * - After staff mark it sent: "Sent" — no link is shown again.
- * The customer receipt flow is separate and untouched: staff still send
- * the receipt to the customer on WhatsApp by tapping, as before. */
+ * The customer receipt flow is separate and untouched: on the customer
+ * page the customer can still send their own receipt to their own
+ * WhatsApp. Staff never send a receipt to a customer from this site —
+ * the site is for the deadline reminder only (removed 2026-12-04 at
+ * Sameer's instruction: "We don't need to share the receipt to the
+ * customer… We use this website for only the reminder"). */
 function renderReminderQueue(orders, today) {
   var box = document.getElementById('reminders-queue');
   if (!box) { return; }
@@ -1579,13 +1580,8 @@ function renderStaff() {
       '<button type="button" class="btn-outline set-sale-date">Set sale date — deadline = sale + 7 days</button>' +
       '<label>2. Written delivery date on the receipt (optional — only if the receipt shows one): ' + datePickerInput('written-date-input', order.writtenDeadline || '') + '</label> ' +
       '<button type="button" class="btn-outline set-written-date">Use written date instead</button>' +
-      '<label>3. Deadline (auto-filled from the sale date, or the written date above — you can still change it): ' + datePickerInput('deadline-input', order.deadline || '') + '</label> ' +
-      '<button type="button" class="btn-outline set-deadline">Set deadline by hand</button>' +
+      '<p class="note">Deadline: set from the receipt only — the written delivery date on the receipt if there is one, otherwise sale date + 7 days, always. It is shown above and cannot be set by hand.</p>' +
       '<div class="actions">' +
-      (order.phoneDigits
-        ? '<a class="btn-primary send-receipt" href="' + esc(customerReceiptPhotoLink(order)) + '" target="_blank" rel="noopener">Send receipt on WhatsApp</a> '
-        : '<p class="note">No customer phone on this order yet — add one (from the receipt, above) to send the receipt on WhatsApp.</p>') +
-      '<button type="button" class="btn-outline mark-sent">Receipt sent</button> ' +
       (order.receiptPhoto ? '<button type="button" class="btn-outline download-photo">Download receipt photo</button> ' : '') +
       (isDueForReminder(order)
         ? '<p class="note"><strong>Reminder is DUE today</strong> — this is the only message to +971 55 485 0711 for this order:</p>' +
@@ -1594,8 +1590,6 @@ function renderStaff() {
           '<button type="button" class="btn-outline mark-reminder">Reminder sent</button>'
         : '') +
       '</div>' +
-      '<p class="note">Receipt photo cannot be attached by the link itself: tap the receipt link, then Attach in WhatsApp and pick the same photo, then Send.' +
-      (order.receiptSentAt ? ' Receipt sent: ' + esc(new Date(order.receiptSentAt).toLocaleString('en-GB')) + '.' : '') + '</p>' +
       '</div>';
     card.querySelector('.status-select').addEventListener('change', function (e) {
       updateOrder(order.id, { status: e.target.value });
@@ -1617,18 +1611,6 @@ function renderStaff() {
       updateOrder(order.id, patch);
       var note = order.saleDate ? ' The 7-day deadline would have been ' + deadlineForSaleDate(order.saleDate) + '.' : '';
       toast('Written delivery date ' + value + ' used as the deadline.' + note + ' Reminder is due ' + reminderDateFor(value) + '.');
-      renderStaff();
-    });
-    card.querySelector('.set-deadline').addEventListener('click', function () {
-      var value = card.querySelector('.deadline-input').value;
-      if (!value) { toast('Type the deadline date first.'); return; }
-      updateOrder(order.id, { deadline: value, deadlineSource: 'manual', reminderSentAt: undefined });
-      toast('Deadline for ' + order.id + ' set by hand to ' + value + '. Reminder is due ' + reminderDateFor(value) + '.');
-      renderStaff();
-    });
-    card.querySelector('.mark-sent').addEventListener('click', function () {
-      updateOrder(order.id, { receiptSentAt: new Date().toISOString() });
-      toast('Receipt for ' + order.id + ' marked as sent.');
       renderStaff();
     });
     var dl = card.querySelector('.download-photo');

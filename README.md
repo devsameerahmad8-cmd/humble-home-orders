@@ -57,7 +57,10 @@ so it runs anywhere a static site runs.
    Walk-in / paper-only orders: the "Add an order from a receipt photo"
    card at the top of the staff page creates a new order from a photo
    alone (email and area are often not on the receipt, so they may stay
-   empty). Then staff send the receipt to the customer on WhatsApp.
+   empty). Staff do NOT send the receipt to the customer from this site
+   (removed 2026-12-04 at Sameer's instruction: the site is for the
+   deadline reminder only — staff upload the receipt only to get the
+   deadline from it).
 4. **Deadline reminder: ONLY to +971 55 485 0711** (the Humble Home website
    phone), 2 days before the deadline (`deadline − 2 days`). It goes
    nowhere else — NOT to the customer, NOT to the team number. **Uploading
