@@ -97,16 +97,33 @@
     <h2>Orders — staff</h2>
     <p class="warning"><strong>Staff only.</strong> This page has no login yet and shows customer names and phone numbers. Do not publish it open — protect it with a team login before it goes live.</p>
     <p id="due-banner" class="due-banner" hidden></p>
-    <div id="reminders-queue"></div>
-    <p class="hint">Just upload the receipt photo — the app reads the sale date, invoice number, customer, item and amounts from it and shows you what it read. Check it, fix anything wrong, then tap "Use these details". The deadline fills in as sale date + 7 days, the reminder as sale + 5 days. <strong>Uploading a receipt sends nothing to +971 55 485 0711</strong> — the only message to that number is the reminder in the queue above, on its due day (deadline − 2 days), with all the order information in it. <strong>The manual fields stay below on every order</strong> — you can always type or fix any field by hand, and if the auto-read cannot work (no internet, unclear handwriting) the manual fields are the fallback. The 2-day reminder (sale + 5 days when auto-calculated) goes <strong>only</strong> to +971 55 485 0711 (the Humble Home website phone) — nowhere else, never to the customer.</p>
-    <div class="order-card" id="new-receipt-card">
-      <h3>Add an order from a receipt photo</h3>
-      <p>For walk-in / paper-only orders with no online order: just upload the receipt photo. The app reads it, shows you what it read, and you check it before the order is created. Nothing is sent to the customer until you confirm.</p>
-      <p class="note">Handwriting is not read perfectly — printed dates and numbers read best. Sameer will tell the team to write clearly on the receipts so the auto-read works better. Always check the details below.</p>
-      <label>Receipt photo (max 2 MB): <input type="file" id="new-receipt-photo" accept="image/*"></label>
+    <div class="order-card upload-card" id="new-receipt-card">
+      <h3>1 — Upload the receipt photo</h3>
+      <ol class="upload-steps">
+        <li><strong>Upload the photo</strong> — tap the big button below.</li>
+        <li><strong>Check what was read</strong> — fix anything wrong.</li>
+        <li><strong>Tap “Check done”</strong> — the order is created. Deadline = sale date + 7 days.</li>
+      </ol>
+      <label class="upload-drop" id="new-receipt-drop" for="new-receipt-photo">
+        <span class="upload-drop-icon" aria-hidden="true">+</span>
+        <span class="upload-drop-title">Tap to upload the receipt photo</span>
+        <span class="upload-drop-sub">Take a photo or choose one from the gallery · max 2 MB · Nothing is sent anywhere until you check it</span>
+      </label>
+      <input type="file" id="new-receipt-photo" class="visually-hidden" accept="image/*">
+      <div id="new-receipt-preview-wrap" hidden>
+        <p class="note"><strong>Your photo:</strong></p>
+        <img id="new-receipt-preview" class="receipt-photo receipt-photo-large" alt="Receipt photo you uploaded">
+        <p><button type="button" class="btn-outline" id="new-receipt-change">Change photo</button></p>
+      </div>
+      <div id="new-receipt-progress" class="upload-progress" hidden>
+        <div class="upload-progress-bar"><span id="new-receipt-progress-fill"></span></div>
+      </div>
       <p id="new-receipt-status" class="note" hidden></p>
       <div id="new-receipt-review"></div>
+      <p class="note">Handwriting is not read perfectly — printed dates and numbers read best. Sameer will tell the team to write clearly on the receipts so the auto-read works better. Always check the details below before creating the order.</p>
     </div>
+    <div id="reminders-queue"></div>
+    <p class="hint">Just upload the receipt photo — the app reads the sale date, invoice number, customer, item and amounts from it and shows you what it read. Check it, fix anything wrong, then tap "Use these details". The deadline fills in as sale date + 7 days, the reminder as sale + 5 days. <strong>Uploading a receipt sends nothing to +971 55 485 0711</strong> — the only message to that number is the reminder in the queue above, on its due day (deadline − 2 days), with all the order information in it. <strong>The manual fields stay below on every order</strong> — you can always type or fix any field by hand, and if the auto-read cannot work (no internet, unclear handwriting) the manual fields are the fallback. The 2-day reminder (sale + 5 days when auto-calculated) goes <strong>only</strong> to +971 55 485 0711 (the Humble Home website phone) — nowhere else, never to the customer.</p>
     <div id="orders-list"></div>
     <p id="orders-empty" class="note">No orders yet in this browser. Orders placed here are stored in this browser only until the shared store is set up — see the setup guide.</p>
   </section>

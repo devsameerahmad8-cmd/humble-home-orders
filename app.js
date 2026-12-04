@@ -149,6 +149,36 @@ function deadlineNote(order) {
  * numbers read best; handwriting is often misread. Sameer will tell
  * the team to write clearly on the receipts so the auto-read works
  * better — even then, every value must be checked before sending.
+ *
+ * Tuned 2026-12-04 for the Humble Home Tax Invoice layout (Inv 1244,
+ * tested against the real Tesseract read of that photo — see
+ * tests/receipt-ocr.test.js). What the tuning does, and does NOT do:
+ * - Tesseract runs with page-segmentation mode 6 (one uniform text
+ *   block — this form reads better that way than the default mode 3)
+ *   and the photo is first upscaled 2x, greyscaled and contrast-
+ *   stretched in the browser, which helped the item and totals read.
+ * - The parser no longer takes the FIRST number after a label: on
+ *   this invoice "Advance70%" and "Balance30%" sit on one line, so
+ *   the value is the LAST number before the next label, and a
+ *   "5" read as "S" or "0" as "O" in an amount (e.g. "S250" for
+ *   5250) is repaired — but only inside an amount, never in names.
+ * - The item is matched fuzzily ("SOP IBRD" still counts as Sofa
+ *   Bed) and only in the table area below the customer block, so the
+ *   printed header "And Curtains Trading" can no longer be mistaken
+ *   for the item, and a phone is only taken from right after
+ *   "Cust.Mob" — the old fallback once grabbed the printed shop
+ *   number 0552669224 as the customer's phone. A wrong number is
+ *   worse than no number, so a garbled handwritten phone now comes
+ *   back empty for staff to type.
+ * - Amounts cross-check each other: total = advance + balance, and
+ *   total = line total + VAT. A missing amount is filled in from the
+ *   other two only when they agree, and is always marked "check
+ *   this" (derived, not read).
+ * - This is NOT training: Tesseract itself is unchanged, no model
+ *   was retrained. Handwritten name, phone and amounts on a tilted
+ *   or faint photo still misread — on Inv 1244 the date, the phone
+ *   and the name all still need staff to type or fix them. The
+ *   review step stays mandatory.
  */
 var TESSERACT_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
 var TESSERACT_WORKER_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js';
@@ -157,7 +187,14 @@ var TESSERACT_LANG_URL = 'https://tessdata.projectnaptha.com/4.0.0';
 
 function parseReceiptDate(day, month, year) {
   var d = parseInt(day, 10), m = parseInt(month, 10), y = parseInt(year, 10);
-  if (y < 100) { y += 2000; }
+  if (y < 100) {
+    /* Two-digit years on these receipts are current business only.
+     * A garbled read like "211022" must never become 21/10/2022,
+     * and a genuinely old date would be a stale receipt — so only
+     * 24–27 are trusted. Four-digit years keep the wider range. */
+    if (y < 24 || y > 27) { return undefined; }
+    y += 2000;
+  }
   if (d < 1 || d > 31 || m < 1 || m > 12 || y < 2000 || y > 2100) { return undefined; }
   var iso = y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   var check = new Date(iso + 'T12:00:00');
@@ -167,7 +204,12 @@ function parseReceiptDate(day, month, year) {
 
 /* Dates in DD/MM/YY, DD/MM/YYYY or D/M/YYYY (also with - or .).
  * A date is the written delivery date only when "deliver" appears just
- * before it; the first other date is the sale date. */
+ * before it; the first other date is the sale date.
+ * Fallback: this invoice's date is handwritten, so the slashes often
+ * vanish in the read ("21/11/26" comes back as a bare "211126").
+ * A bare 6-digit run right after a Date label is accepted as DDMMYY
+ * only when the year is recent (24–27) — a garbled run like "211022"
+ * (year 22) is rejected rather than trusted as a wrong date. */
 function findReceiptDates(text) {
   var re = /(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/g, m;
   var saleDate, deliveryDate;
@@ -181,7 +223,97 @@ function findReceiptDates(text) {
       saleDate = iso;
     }
   }
+  if (!saleDate) {
+    var dm = /(?:date|pate|dote)\s*:?\s*[-.]?\s*(\d{2})(\d{2})(\d{2})\b/i.exec(text);
+    if (dm) {
+      var yy = parseInt(dm[3], 10);
+      if (yy >= 24 && yy <= 27) { saleDate = parseReceiptDate(dm[1], dm[2], dm[3]); }
+    }
+  }
   return { saleDate: saleDate, deliveryDate: deliveryDate };
+}
+
+/* Small edit distance, for matching a handwritten item word the reader
+ * garbled ("SOP" for Sofa, "IBRD" for Bed). */
+function levenshtein(a, b) {
+  a = String(a).toLowerCase(); b = String(b).toLowerCase();
+  var prev = [], cur = [], i, j;
+  for (j = 0; j <= b.length; j++) { prev[j] = j; }
+  for (i = 1; i <= a.length; i++) {
+    cur[0] = i;
+    for (j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    var tmp = prev; prev = cur; cur = tmp;
+  }
+  return prev[b.length];
+}
+
+/* Fuzzy item match in the receipt table area (below the customer
+ * block, so the printed header "And Curtains Trading" is never the
+ * item). Each word of a known item must match some word in the area
+ * within 2 edits; the whole item must be within 3 edits in total.
+ * Returns {label, end} or null. */
+function fuzzyFindItem(area) {
+  var known = [
+    { label: 'Pillow Cover', tokens: ['pillow', 'cover'] },
+    { label: 'Sofa Bed', tokens: ['sofa', 'bed'] },
+    { label: 'Sofa', tokens: ['sofa'] },
+    { label: 'Curtains', tokens: ['curtain'] },
+    { label: 'Marble', tokens: ['marble'] },
+    { label: 'Bed', tokens: ['bed'] },
+  ];
+  var words = [], wm = /[A-Za-z]{2,}/g, w;
+  while ((w = wm.exec(area)) !== null) { words.push({ word: w[0], index: w.index }); }
+  if (!words.length) { return null; }
+  var best = null;
+  for (var k = 0; k < known.length; k++) {
+    var total = 0, ok = true, lastEnd = 0, firstPos = 999, lastPos = -1;
+    for (var t = 0; t < known[k].tokens.length; t++) {
+      var dmin = 99, end = 0, pos = -1, first2 = false;
+      for (var i = 0; i < words.length; i++) {
+        var d = levenshtein(known[k].tokens[t], words[i].word);
+        var wFirst2 = words[i].word.slice(0, 2).toLowerCase() === known[k].tokens[t].slice(0, 2);
+        /* On a tie, prefer a word that shares the token's first two
+         * letters: the stray "SF" ties with the real "SOP" for Sofa,
+         * and only "SOP" is the item. */
+        if (d < dmin || (d === dmin && wFirst2 && !first2)) {
+          dmin = d; end = words[i].index + words[i].word.length; pos = i;
+          first2 = wFirst2;
+        }
+      }
+      if (dmin > 2) { ok = false; break; }
+      /* The anchor word must really be the item, not a lookalike:
+       * in a two-word item ("Sofa Bed") the first word only needs
+       * its first two letters ("SOP" counts for Sofa, the garbage
+       * word "saa" does not). A one-word item on its own is held
+       * to more: exact, a prefix, or first two + last letter —
+       * so the stray word "Ber" does not become a Bed. */
+      if (known[k].tokens.length === 1) {
+        var wl = words[pos].word.toLowerCase();
+        var strict = wl === known[k].tokens[t] || wl.indexOf(known[k].tokens[t]) === 0 ||
+          (known[k].tokens[t].indexOf(wl) === 0 && wl.length >= 4) ||
+          (first2 && wl.charAt(wl.length - 1) === known[k].tokens[t].charAt(known[k].tokens[t].length - 1));
+        if (!strict) { ok = false; break; }
+      } else if (t === 0 && !first2) { ok = false; break; }
+      total += dmin; lastEnd = end;
+      if (pos < firstPos) { firstPos = pos; }
+      if (pos > lastPos) { lastPos = pos; }
+    }
+    var limit = known[k].tokens.length > 1 ? 4 : 2;
+    /* A two-word item must have its words near each other ("SOP"
+     * next to "IBRD"), and it beats a one-word match even when the
+     * one-word match is closer — "BBD" alone is not a Bed. */
+    if (known[k].tokens.length > 1 && lastPos - firstPos > 6) { ok = false; }
+    if (ok && total <= limit) {
+      var rank = known[k].tokens.length * 100 - total;
+      if (!best || rank > best.rank) {
+        best = { label: known[k].label, score: total, end: lastEnd, rank: rank };
+      }
+    }
+  }
+  return best;
 }
 
 function normalizePhoneDigits(raw) {
@@ -201,14 +333,75 @@ function phoneDisplay(digits) {
   return '+' + digits;
 }
 
-/* First number after a label, skipping a "70%"-style percent. */
-function moneyAfter(text, labelRe) {
+/* Letters Tesseract commonly reads in place of digits inside an
+ * amount on this invoice ("S250" for 5250, "SOOO" for 5000). Applied
+ * ONLY to a token that already contains a digit — never to a word
+ * like "MUDASIR", which the repair would turn into "MUDA51R". */
+function repairAmountToken(tok) {
+  var t = String(tok || '').replace(/[.,:;]+$/, '');
+  if (!/\d/.test(t) || /%/.test(t)) { return undefined; }
+  t = t.replace(/[Ss]/g, '5').replace(/[Oo]/g, '0').replace(/[lI|]/g, '1');
+  if (!/^[0-9][0-9,]*(?:\.[0-9]{1,2})?$/.test(t)) { return undefined; }
+  return parseFloat(t.replace(/,/g, ''));
+}
+
+/* Amount tokens on one line, in order, skipping percent numbers.
+ * Single-digit scraps ("0", "5") from a garbled line are not
+ * amounts on these receipts — amounts are at least AED 10. */
+function amountTokensOnLine(line) {
+  var out = [];
+  String(line || '').split(/\s+/).forEach(function (tok) {
+    var n = repairAmountToken(tok);
+    if (n !== undefined && n >= 10) { out.push(n); }
+  });
+  return out;
+}
+
+/* Lines from a label, stopping at the next label, at a new section
+ * (ORDER POLICY, SUB TOTAL, Signature… — "48 HOURS" in the policy
+ * once became the Balance), or after 3 lines. A value that wrapped
+ * onto the next line is still found; a value from the line below
+ * (e.g. SUB TOTAL under Balance) is not taken. */
+function amountLines(text, labelRe, nextLabelRe) {
   var m = labelRe.exec(text);
-  if (!m) { return undefined; }
-  var tail = text.slice(m.index + m[0].length, m.index + m[0].length + 40);
-  tail = tail.replace(/^\s*\d+\s*%/, '');
-  var num = /([\d,]+(?:\.\d{1,2})?)/.exec(tail);
-  return num ? parseFloat(num[1].replace(/,/g, '')) : undefined;
+  if (!m) { return []; }
+  var start = m.index + m[0].length;
+  var rest = text.slice(start, start + 200);
+  if (nextLabelRe) {
+    var nm = nextLabelRe.exec(rest);
+    if (nm) { rest = rest.slice(0, nm.index); }
+  }
+  var lines = rest.split('\n').slice(0, 3);
+  var out = [];
+  for (var i = 0; i < lines.length; i++) {
+    if (/ORDER POLICY|SUB\s*TOTAL|Total\s*AED|Signature|Receiver/i.test(lines[i]) && i > 0) { break; }
+    out.push(lines[i]);
+  }
+  return out;
+}
+
+/* First amount after a label, skipping a "70%"-style percent. */
+function moneyAfter(text, labelRe) {
+  var lines = amountLines(text, labelRe, null);
+  for (var i = 0; i < lines.length; i++) {
+    var toks = amountTokensOnLine(lines[i]);
+    if (toks.length) { return toks[0]; }
+  }
+  return undefined;
+}
+
+/* Last amount in the stretch from a label up to the next label,
+ * on the SAME line only. On this invoice Advance and Balance share
+ * one line ("Advance70% 3600 Balance30% 1650"), so the FIRST number
+ * after "Advance" is the 70% — the value is the last amount on
+ * that line. Reading onto the next line once took the Advance value
+ * (3600, wrapped as "360") for the Balance, so the next line is
+ * never read here. */
+function moneyInSegment(text, labelRe, nextLabelRe) {
+  var lines = amountLines(text, labelRe, nextLabelRe);
+  if (!lines.length) { return undefined; }
+  var toks = amountTokensOnLine(lines[0]);
+  return toks.length ? toks[toks.length - 1] : undefined;
 }
 
 function ocrField(value, confidence) {
@@ -236,9 +429,11 @@ function parseReceiptText(text) {
   if (nameM) {
     var rawName = nameM[1].replace(/[.\s]+$/, '').trim();
     /* The LPO writes a phone number in the Customer Name box — that is
-     * a phone, not a name. */
+     * a phone, not a name. The name on these receipts is handwritten,
+     * so it is ALWAYS "check this", even when it looks clean: on Inv
+     * 1244 "NAVEED" came back as "NAV ERD" / "NAV BO" / "NUNIT". */
     if (!/^\d[\d\s\-]*$/.test(rawName) && rawName.length >= 2) {
-      customerName = rawName; nameConf = 'high';
+      customerName = rawName; nameConf = 'low';
     }
   }
 
@@ -248,44 +443,105 @@ function parseReceiptText(text) {
     customerPhone = normalizePhoneDigits(phoneM[1]);
     phoneConf = 'high';
   } else {
-    var custAt = text.search(/Cust/i);
-    var scan = /0?5\d[\d\s\-]{7,13}/g, pm;
-    while ((pm = scan.exec(text)) !== null) {
-      if (custAt !== -1 && pm.index < custAt) { continue; }
-      var d = normalizePhoneDigits(pm[0]);
-      if (d.length === 12) { customerPhone = d; phoneConf = 'low'; break; }
+    /* Only look right after "Cust.Mob" — never scan the whole page.
+     * The old whole-page scan grabbed a printed shop number
+     * (0552669224) as the customer's phone. If the handwritten phone
+     * is garbled there is nothing to take: leave it empty for staff
+     * to type, rather than a wrong number. */
+    var mobAt = text.search(/Cust\.?\s*Mob/i);
+    if (mobAt !== -1) {
+      var window = text.slice(mobAt, mobAt + 120);
+      var pm = /0?5\d[\d\s\-]{7,13}/.exec(window);
+      if (pm) {
+        var d = normalizePhoneDigits(pm[0]);
+        if (d.length === 12) { customerPhone = d; phoneConf = 'low'; }
+      }
     }
   }
 
-  var item = '', itemConf = 'low';
-  var itemPatterns = [
-    { re: /pillow\s*cover/i, label: 'Pillow Cover' },
-    { re: /sofa\s*bed/i, label: 'Sofa Bed' },
-    { re: /sofa/i, label: 'Sofa' },
-    { re: /curtain/i, label: 'Curtains' },
-    { re: /marble/i, label: 'Marble' },
-    { re: /\bbed\b/i, label: 'Bed' },
-  ];
-  for (var i = 0; i < itemPatterns.length; i++) {
-    var im = itemPatterns[i].re.exec(text);
-    if (im) {
-      item = itemPatterns[i].label;
-      var after = text.slice(im.index + im[0].length, im.index + im[0].length + 45);
-      var dim = /(\d{2,3}\s*x\s*\d{2,3})/.exec(after) || /\b(\d{3})\b/.exec(after);
-      if (dim) { item += ' ' + dim[1].replace(/\s/g, ''); }
-      itemConf = 'high';
-      break;
+  /* Item: only in the table area below the customer block, matched
+   * fuzzily so a garbled read still counts ("SOP IBRD" = Sofa Bed).
+   * The printed header "And Curtains Trading" is above that block
+   * and is never the item — and the area ends at the Delivery /
+   * totals block, so "MARBLE DISCLAIMER" at the foot of the page
+   * can never be the item either. */
+  var tableAt = text.search(/Cust\.?\s*Mob/i);
+  if (tableAt === -1) { tableAt = text.search(/Cust/i); }
+  /* On a garbled read even "Cust.Mob" comes back misspelt ("cuatMob",
+   * "custob:"), so fall back to 20% down the page: the printed
+   * header with "And Curtains Trading" is in the top fifth, the
+   * table is below it. */
+  if (tableAt === -1) { tableAt = Math.floor(text.length * 0.2); }
+  var tableArea = text.slice(tableAt);
+  var tableEnd = tableArea.search(/\n\s*Delivery\b|ORDER POLICY|SUB\s*TOTAL|Total\s*AED/i);
+  if (tableEnd !== -1) { tableArea = tableArea.slice(0, tableEnd); }
+  var item = '', itemConf = 'low', itemEnd = -1;
+  var fuzzy = fuzzyFindItem(tableArea);
+  if (fuzzy) {
+    item = fuzzy.label; itemConf = fuzzy.score === 0 ? 'high' : 'low'; itemEnd = fuzzy.end;
+    var after = tableArea.slice(itemEnd, itemEnd + 45);
+    var dim = /(\d{2,3}\s*x\s*\d{2,3})/.exec(after) || /\b(\d{3})\b/.exec(after);
+    if (dim) { item += ' ' + dim[1].replace(/\s/g, ''); }
+  } else {
+    var itemPatterns = [
+      { re: /pillow\s*cover/i, label: 'Pillow Cover' },
+      { re: /sofa\s*bed/i, label: 'Sofa Bed' },
+      { re: /sofa/i, label: 'Sofa' },
+      { re: /curtain/i, label: 'Curtains' },
+      { re: /marble/i, label: 'Marble' },
+      { re: /\bbed\b/i, label: 'Bed' },
+    ];
+    for (var i = 0; i < itemPatterns.length; i++) {
+      var im = itemPatterns[i].re.exec(tableArea);
+      if (im) {
+        item = itemPatterns[i].label;
+        var after2 = tableArea.slice(im.index + im[0].length, im.index + im[0].length + 45);
+        var dim2 = /(\d{2,3}\s*x\s*\d{2,3})/.exec(after2) || /\b(\d{3})\b/.exec(after2);
+        if (dim2) { item += ' ' + dim2[1].replace(/\s/g, ''); }
+        itemConf = 'high';
+        break;
+      }
     }
   }
 
   var colourM = /Colou?r\s*[:.]?\s*([A-Za-z0-9\-]{3,20})/i.exec(text);
   var fabricM = /Fabric\s*[:.]?\s*([A-Za-z\-]{3,20})/i.exec(text);
 
+  /* Amounts on this invoice, in the order they appear on the page:
+   * line TOTAL (5000), VAT 5% (250), SUB TOTAL / Total AED (5250),
+   * Advance 70% (3600), Balance 30% (1650). Advance and Balance
+   * share one line, so their value is the last number before the
+   * next label — the first number after "Advance" is the 70%. */
+  var lineTotal = moneyInSegment(text, /\bTOTAL\b/i, /VAT/i);
+  var vat = moneyInSegment(text, /VAT/i, /SUB\s*TOTAL|Total\s*AED/i);
   var total = moneyAfter(text, /Total\s*AED/i);
   if (total === undefined) { total = moneyAfter(text, /SUB\s*TOTAL/i); }
-  if (total === undefined) { total = moneyAfter(text, /TOTAL/i); }
-  var advance = moneyAfter(text, /Advance/i);
-  var balance = moneyAfter(text, /Balance/i);
+  /* No bare "TOTAL" fallback: on a garbled read the first TOTAL on
+   * the page is the table's line total, and its tail is the next
+   * label ("Advance70%") — that once returned 70 as the total. A
+   * missing total is left for the cross-check below, or for staff. */
+  var advance = moneyInSegment(text, /Advance/i, /Balance/i);
+  var balance = moneyInSegment(text, /Balance/i, null);
+
+  /* Cross-check: a missing amount is filled in from the other two
+   * only when they agree (total = advance + balance, or total =
+   * line total + VAT) and both are real amounts (>= 100 — a garbled
+   * "1" or "50" must never invent a total). Derived values are
+   * marked "check this" — they were calculated, not read. */
+  var derived = {};
+  function saneAmount(n) { return n !== undefined && n >= 100; }
+  if (total === undefined && saneAmount(advance) && saneAmount(balance)) {
+    total = advance + balance; derived.total = true;
+  }
+  if (total === undefined && saneAmount(lineTotal) && saneAmount(vat)) {
+    total = lineTotal + vat; derived.total = true;
+  }
+  if (advance === undefined && saneAmount(total) && saneAmount(balance) && total > balance) {
+    advance = total - balance; derived.advance = true;
+  }
+  if (balance === undefined && saneAmount(total) && saneAmount(advance) && total > advance) {
+    balance = total - advance; derived.balance = true;
+  }
 
   var service = 'furniture';
   if (/curtain/i.test(item)) { service = 'curtains'; }
@@ -304,9 +560,9 @@ function parseReceiptText(text) {
       ? { value: phoneDisplay(customerPhone), digits: customerPhone, confidence: phoneConf }
       : null,
     item: ocrField(item, itemConf),
-    total: ocrField(total, total !== undefined ? 'high' : 'low'),
-    advance: ocrField(advance, advance !== undefined ? 'high' : 'low'),
-    balance: ocrField(balance, balance !== undefined ? 'high' : 'low'),
+    total: ocrField(total, total !== undefined ? (derived.total ? 'low' : 'high') : 'low'),
+    advance: ocrField(advance, advance !== undefined ? (derived.advance ? 'low' : 'high') : 'low'),
+    balance: ocrField(balance, balance !== undefined ? (derived.balance ? 'low' : 'high') : 'low'),
     colour: ocrField(colourM ? colourM[1] : undefined, 'low'),
     fabric: ocrField(fabricM ? fabricM[1] : undefined, 'low'),
     service: service,
@@ -343,32 +599,141 @@ function loadTesseract() {
   return tesseractPromise;
 }
 
+/* Pre-reads a receipt photo in the browser: upscale 2x, grey,
+ * stretch the contrast. On the Inv 1244 photo this is what made
+ * "Sofa Bed" and the totals readable at all (plain colour at 1x
+ * gave neither). Returns a PNG Blob; on ANY failure it resolves
+ * with the original file, so preprocessing can never break a read. */
+function preprocessReceiptImage(file) {
+  return new Promise(function (resolve) {
+    try {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var scale = Math.min(2, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
+          if (scale < 1) { scale = 1; }
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.naturalWidth * scale);
+          canvas.height = Math.round(img.naturalHeight * scale);
+          var ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          var data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          var px = data.data, i, min = 255, max = 0, g;
+          for (i = 0; i < px.length; i += 4) {
+            g = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+            if (g < min) { min = g; }
+            if (g > max) { max = g; }
+          }
+          var range = Math.max(1, max - min);
+          for (i = 0; i < px.length; i += 4) {
+            g = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+            g = (g - min) / range * 255;
+            g = Math.max(0, Math.min(255, (g - 128) * 1.3 + 128));
+            px[i] = px[i + 1] = px[i + 2] = g;
+          }
+          ctx.putImageData(data, 0, 0);
+          URL.revokeObjectURL(url);
+          if (canvas.toBlob) {
+            canvas.toBlob(function (blob) { resolve(blob || file); }, 'image/png');
+          } else { resolve(file); }
+        } catch (e) { URL.revokeObjectURL(url); resolve(file); }
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    } catch (e) { resolve(file); }
+  });
+}
+
+/* Merges two reads of the same photo, field by field. On Inv 1244
+ * neither single read is good on its own: the raw photo reads the
+ * invoice number (1244) but not the item, while the cleaned photo
+ * reads "Sofa Bed" but loses the invoice number. A field with
+ * "high" confidence wins over "low"; a tie keeps the raw photo's
+ * read. The deadline is recomputed from the merged dates, and the
+ * raw text of both passes is kept for the staff review panel. */
+var MERGE_FIELDS = ['invoiceNo', 'saleDate', 'deliveryDate', 'customerName',
+  'customerPhone', 'item', 'total', 'advance', 'balance', 'colour', 'fabric'];
+function mergeParsedReceipts(a, b) {
+  var out = {};
+  MERGE_FIELDS.forEach(function (key) {
+    var fa = a ? a[key] : null, fb = b ? b[key] : null;
+    var va = fa && fa.value !== undefined && fa.value !== null && fa.value !== '' ? fa : null;
+    var vb = fb && fb.value !== undefined && fb.value !== null && fb.value !== '' ? fb : null;
+    if (va && !vb) { out[key] = va; }
+    else if (vb && !va) { out[key] = vb; }
+    else if (va && vb) {
+      out[key] = (vb.confidence === 'high' && va.confidence !== 'high') ? vb : va;
+    } else { out[key] = va || vb || null; }
+  });
+  var item = out.item ? out.item.value : '';
+  var service = 'furniture';
+  if (/curtain/i.test(item)) { service = 'curtains'; }
+  else if (/marble/i.test(item)) { service = 'marble'; }
+  var saleDate = out.saleDate ? out.saleDate.value : undefined;
+  var deliveryDate = out.deliveryDate ? out.deliveryDate.value : undefined;
+  var deadline, deadlineSource;
+  if (deliveryDate) { deadline = deliveryDate; deadlineSource = 'written'; }
+  else if (saleDate) { deadline = deadlineForSaleDate(saleDate); deadlineSource = '7-day'; }
+  out.service = service;
+  out.deadline = deadline;
+  out.deadlineSource = deadlineSource;
+  out.reminderDate = deadline ? reminderDateFor(deadline) : undefined;
+  out.rawText = ((a && a.rawText) || '') +
+    '\n--- Second read (photo cleaned: bigger, grey, more contrast) ---\n' +
+    ((b && b.rawText) || '');
+  return out;
+}
+
 /* Reads a receipt photo in the browser. Never throws a raw library
  * error at the caller — failures return as a rejected promise with a
- * plain message, and the staff page falls back to manual entry. */
+ * plain message, and the staff page falls back to manual entry.
+ * Tesseract settings for this form, measured on Inv 1244:
+ * page-segmentation mode 6 (one uniform text block — mode 3, the
+ * default, read far less of this invoice) and preserved word spaces,
+ * so "21/11/26" and "Sofa Bed" are less likely to run together.
+ * Two passes are run and merged field by field (see
+ * mergeParsedReceipts): the photo as taken, then the cleaned photo.
+ * If the second pass fails, the first pass stands on its own. */
 function runReceiptOcr(file, onProgress) {
   return loadTesseract().then(function (Tesseract) {
     if (!Tesseract || !Tesseract.recognize) {
       throw new Error('The OCR library loaded but cannot read photos in this browser. Type the details by hand below.');
     }
-    return Tesseract.recognize(file, 'eng', {
+    var opts = {
       workerPath: TESSERACT_WORKER_URL,
       corePath: TESSERACT_CORE_URL,
       langPath: TESSERACT_LANG_URL,
-      logger: function (m) {
-        if (onProgress && m && m.status === 'recognizing text' && typeof m.progress === 'number') {
-          onProgress(Math.round(m.progress * 100));
-        }
-      },
+      tessedit_pageseg_mode: '6',
+      preserve_interword_spaces: '1',
+    };
+    function read(image, base) {
+      return Tesseract.recognize(image, 'eng', Object.assign({}, opts, {
+        logger: function (m) {
+          if (onProgress && m && m.status === 'recognizing text' && typeof m.progress === 'number') {
+            onProgress(Math.round(base + m.progress * 50));
+          }
+        },
+      })).then(function (result) {
+        return result && result.data ? String(result.data.text || '') : '';
+      });
+    }
+    return read(file, 0).then(function (text1) {
+      return preprocessReceiptImage(file).then(function (image) {
+        return read(image, 50).then(function (text2) {
+          return { text1: text1, text2: text2 };
+        }, function () { return { text1: text1, text2: '' }; });
+      });
     });
-  }).then(function (result) {
-    var text = result && result.data ? String(result.data.text || '') : '';
-    var confidence = result && result.data && typeof result.data.confidence === 'number'
-      ? Math.round(result.data.confidence) : null;
-    if (!text.trim()) {
+  }).then(function (texts) {
+    var text1 = texts.text1 || '', text2 = texts.text2 || '';
+    if (!text1.trim() && !text2.trim()) {
       throw new Error('No text could be read from this photo. Try a clearer, brighter photo — or type the details by hand below.');
     }
-    return { text: text, confidence: confidence, parsed: parseReceiptText(text) };
+    var parsed = text2.trim()
+      ? mergeParsedReceipts(parseReceiptText(text1), parseReceiptText(text2))
+      : parseReceiptText(text1);
+    return { text: parsed.rawText, confidence: null, parsed: parsed };
   });
 }
 
@@ -999,8 +1364,12 @@ function renderStaff() {
           (order.ocrReviewed ? ' · <em>checked by staff</em>' : '') + '</p>'
         : '') +
       '<div class="staff-steps">' +
-      '<label>1. Receipt photo — just upload it, the app reads it for you (staff upload, max 2 MB): <input type="file" accept="image/*" class="photo-input"></label>' +
-      (order.receiptPhoto ? '<p><img class="receipt-photo" src="' + esc(order.receiptPhoto) + '" alt="Receipt photo for ' + esc(order.id) + '"></p>' : '') +
+      '<label class="upload-drop upload-drop-small" for="photo-' + esc(order.id) + '">' +
+      '<span class="upload-drop-icon" aria-hidden="true">+</span>' +
+      '<span class="upload-drop-title">Tap to upload the receipt photo</span>' +
+      '<span class="upload-drop-sub">The app reads it for you · max 2 MB · Nothing is sent until you check it</span></label>' +
+      '<input type="file" accept="image/*" class="photo-input visually-hidden" id="photo-' + esc(order.id) + '">' +
+      (order.receiptPhoto ? '<p><img class="receipt-photo receipt-photo-large" src="' + esc(order.receiptPhoto) + '" alt="Receipt photo for ' + esc(order.id) + '"></p>' : '') +
       ocrPanelForOrder(order) +
       '<label>2. Sale date, as shown on the receipt — type it by hand, or use the auto-read above: <input type="date" class="sale-date-input" value="' + esc(order.saleDate || '') + '"></label> ' +
       '<button type="button" class="btn-outline set-sale-date">Set sale date — deadline = sale + 7 days</button>' +
@@ -1137,7 +1506,26 @@ function renderStaff() {
 function renderNewReceiptPanel() {
   var box = document.getElementById('new-receipt-review');
   var status = document.getElementById('new-receipt-status');
+  var previewWrap = document.getElementById('new-receipt-preview-wrap');
+  var preview = document.getElementById('new-receipt-preview');
+  var progress = document.getElementById('new-receipt-progress');
+  var fill = document.getElementById('new-receipt-progress-fill');
   if (!box) { return; }
+  /* The photo itself, big and clear, stays visible above the review
+   * so staff can compare what was read against the receipt. */
+  if (previewWrap && preview) {
+    if (newReceiptOcr && newReceiptOcr.photoDataUrl) {
+      preview.src = newReceiptOcr.photoDataUrl;
+      previewWrap.hidden = false;
+    } else {
+      previewWrap.hidden = true;
+      preview.removeAttribute('src');
+    }
+  }
+  if (progress && fill) {
+    progress.hidden = !(newReceiptOcr && newReceiptOcr.status === 'reading');
+    fill.style.width = (newReceiptOcr && newReceiptOcr.progress ? newReceiptOcr.progress : 0) + '%';
+  }
   if (!newReceiptOcr) { box.innerHTML = ''; if (status) { status.hidden = true; } return; }
   if (status) {
     status.hidden = false;
@@ -1222,6 +1610,8 @@ function startNewReceiptOcr(file, photoDataUrl) {
       newReceiptOcr.progress = pct;
       var status = document.getElementById('new-receipt-status');
       if (status) { status.textContent = 'Reading the receipt… ' + pct + '% — this can take 20–60 seconds.'; }
+      var fill = document.getElementById('new-receipt-progress-fill');
+      if (fill) { fill.style.width = pct + '%'; }
     }
   }).then(function (res) {
     res.parsed.rawText = res.text;
@@ -1249,8 +1639,7 @@ function bindNewReceiptUpload() {
   var input = document.getElementById('new-receipt-photo');
   if (!input || !input.addEventListener) { return; }
   newReceiptBound = true;
-  input.addEventListener('change', function (e) {
-    var file = e.target.files && e.target.files[0];
+  function handleFile(file) {
     if (!file) { return; }
     if (!file.type.startsWith('image/')) { toast('Please choose a photo of the receipt.'); return; }
     if (file.size > MAX_PHOTO_BYTES) {
@@ -1264,8 +1653,31 @@ function bindNewReceiptUpload() {
     };
     reader.onerror = function () { toast('Could not read that photo. Please try again.'); };
     reader.readAsDataURL(file);
+  }
+  input.addEventListener('change', function (e) {
+    handleFile(e.target.files && e.target.files[0]);
     e.target.value = '';
   });
+  var changeBtn = document.getElementById('new-receipt-change');
+  if (changeBtn) {
+    changeBtn.addEventListener('click', function () { input.click(); });
+  }
+  /* Drag and drop on the big upload button (desktop): dropping a
+   * photo works exactly like tapping it. */
+  var drop = document.getElementById('new-receipt-drop');
+  if (drop) {
+    drop.addEventListener('dragover', function (e) {
+      e.preventDefault();
+      drop.classList.add('drag-over');
+    });
+    drop.addEventListener('dragleave', function () { drop.classList.remove('drag-over'); });
+    drop.addEventListener('drop', function (e) {
+      e.preventDefault();
+      drop.classList.remove('drag-over');
+      var files = e.dataTransfer && e.dataTransfer.files;
+      handleFile(files && files[0]);
+    });
+  }
 }
 
 /* ---------- order form ---------- */

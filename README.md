@@ -134,14 +134,24 @@ npm test   # reminder / due-date / template tests (api/_lib/*)
   date on the receipt overrides it, with the difference shown. Staff
   can still type or change the sale date / deadline by hand — the
   manual fields always stay on the page.
-- **Reading a receipt is NOT 100% accurate — built 2026-12-03, see
-  `parseReceiptText()` in `app.js`.** The photo is read in the browser by
+- **Reading a receipt is NOT 100% accurate — built 2026-12-03, tuned
+  2026-12-04, see `parseReceiptText()` in `app.js`.** The photo is read in the browser by
   Tesseract.js v5 from a CDN, so it needs internet to load; if it cannot
-  load, the staff page falls back to the manual fields. Printed headers,
+  load, the staff page falls back to the manual fields. The reader runs
+  **two passes** (photo as taken, then cleaned: 2x bigger, grey, more
+  contrast) and merges them field by field — on Inv 1244 the raw photo
+  reads the invoice number and the cleaned photo reads "Sofa Bed", and
+  neither pass alone reads both. This is tuning, NOT training:
+  Tesseract itself is unchanged. Printed headers,
   dates and numbers read best; **handwritten names, items and amounts are
   often misread** — the parser was tested on the text of Sameer's 3 real
   receipts (Invoice 1244, LPO 1234, Invoice 1197 — 54 parser checks pass),
-  but real OCR of handwriting will be worse than those typed texts.
+  plus real Tesseract reads of the Inv 1244 photo (`tests/receipt-ocr.test.js`):
+  the merged read gets the invoice number (1244) and the item (Sofa Bed)
+  right, the name comes back close but garbled ("NAV ERD"), and the
+  handwritten sale date, phone, advance and balance do NOT read at all —
+  staff must type those by hand. The total can also misread (955 instead
+  of 5250 on this photo), so amounts must be checked too.
   That is why the review step is mandatory, low-confidence and empty
   fields are highlighted, and nothing is sent with unreviewed values.
   Sameer will tell the team to write clearly on the receipts so the
