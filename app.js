@@ -398,6 +398,16 @@ function bindDatePicker() {
  *   block — this form reads better that way than the default mode 3)
  *   and the photo is first upscaled 2x, greyscaled and contrast-
  *   stretched in the browser, which helped the item and totals read.
+ * - The invoice number is read through a small repair, not taken
+ *   raw: "No. | 244" (leading 1 read as a pipe), "NO. 1 244"
+ *   (digits split by a space) and "N0. 1244" (O read as zero) all
+ *   come back as 1244 — but only as "check this", never "high", so
+ *   staff verify it against the paper receipt. The TRN
+ *   (105104322000003), phones and amounts can never become the
+ *   invoice number, and the review field is now labelled "Receipt
+ *   no. (on the paper receipt — not the HH order no.)" because the
+ *   app order number (HH-1001…) is a different number from the
+ *   paper receipt number.
  * - The parser no longer takes the FIRST number after a label: on
  *   this invoice "Advance70%" and "Balance30%" sit on one line, so
  *   the value is the LAST number before the next label, and a
@@ -650,20 +660,62 @@ function ocrField(value, confidence) {
   return { value: value, confidence: confidence || 'low' };
 }
 
+/* Receipt/invoice number: the printed "NO. 1244" at the top left of
+ * the Humble Home Tax Invoice, or "Order No. 1234" on the LPO.
+ * This is the PAPER receipt number — it is NOT the app's order
+ * number (HH-1001, HH-1002…), NOT the TRN (105104322000003), NOT
+ * a phone number, and NOT an amount. Tesseract garbles just this
+ * spot in three ways seen on real reads of Inv 1244, so the digits
+ * after the label are read through a small repair:
+ *   "No. | 244" — the leading "1" read as a pipe: repaired to 1244
+ *   "NO. 1 244" — the digits split by a space: joined to 1244
+ *   "N0. 1244" — the O read as a zero in the label itself
+ * A number repaired this way is only "check this" confidence, never
+ * "high", so staff verify it against the paper receipt. A clean
+ * 4-digit read stays "high". A 3-digit candidate is kept only as
+ * "low" and loses to a clean 4-digit read later in the text.
+ * A digit run that continues past the window (the 15-digit TRN,
+ * split or not) is rejected, never cut short and trusted. */
+function digitsAfterInvoiceLabel(after) {
+  var line = String(after || '').split('\n')[0];
+  var m = /^\s*([|Il1]?\s*\d[\d\s|Il]{0,6})/.exec(line);
+  if (!m) { return null; }
+  /* The run must end, not run on: if the next character is another
+   * digit, this is a longer number (e.g. the TRN) cut short. */
+  if (/^\d/.test(line.slice(m[0].length))) { return null; }
+  var raw = m[1].replace(/\s+$/, '');
+  var digits = raw.replace(/\s/g, '').replace(/[|Il]/g, '1');
+  if (!/^\d{3,6}$/.test(digits)) { return null; }
+  /* Repaired only when a pipe/letter stood in for a digit, or the
+   * digits were split by a space inside the number — never for the
+   * plain space after the number. */
+  return { value: digits, repaired: /[|Il]/.test(raw) || /\s/.test(raw) };
+}
+
+function extractInvoiceNo(text) {
+  var labelRe = /(?:Order\s+)?N[O0]\.?\s*[:#]?/gi, lm;
+  var best = null;
+  while ((lm = labelRe.exec(text)) !== null) {
+    /* "TRN NO:" is the tax number — never the invoice number. */
+    if (/TRN/i.test(text.slice(Math.max(0, lm.index - 20), lm.index))) { continue; }
+    var got = digitsAfterInvoiceLabel(text.slice(lm.index + lm[0].length, lm.index + lm[0].length + 14));
+    if (!got) { continue; }
+    var conf = got.repaired ? 'low' : (got.value.length === 4 ? 'high' : 'low');
+    var cand = { value: got.value, confidence: conf };
+    if (!best) { best = cand; }
+    else if (conf === 'high' && best.confidence !== 'high') { best = cand; }
+    if (best.confidence === 'high') { break; }
+  }
+  return best;
+}
+
 function parseReceiptText(text) {
   text = String(text || '');
   var dates = findReceiptDates(text);
 
-  var invoiceNo, invoiceConf = 'low';
-  var om = /(?:Order\s*(?:No|Number|NO))\s*[:.#]?\s*(\d{3,6})\b/i.exec(text);
-  if (om) { invoiceNo = om[1]; invoiceConf = 'high'; }
-  else {
-    var reNo = /NO\.?\s*[:#]?\s*(\d{3,6})\b/gi, nm;
-    while ((nm = reNo.exec(text)) !== null) {
-      if (/TRN/i.test(text.slice(Math.max(0, nm.index - 12), nm.index))) { continue; }
-      invoiceNo = nm[1]; invoiceConf = 'high'; break;
-    }
-  }
+  var inv = extractInvoiceNo(text);
+  var invoiceNo = inv ? inv.value : undefined;
+  var invoiceConf = inv ? inv.confidence : 'low';
 
   var customerName, nameConf;
   var nameM = /(?:Cust\.?\s*Name|Customer\s*Name)\s*[:.]?\s*([A-Za-z][A-Za-z .'\-]{0,40})/i.exec(text);
@@ -1249,10 +1301,12 @@ function ocrReviewHTML(parsed, forNew, confidenceNote) {
     '<p class="note">Handwriting is not read perfectly. Check every value below and fix any that are wrong. ' +
     'Fields marked "check this" or "not found" need your eyes most. ' +
     'The manual fields below this panel stay there too — you can always type or fix any field by hand.</p>' +
+    '<p class="note"><strong>Receipt no. is NOT the app order no.</strong> The app order is HH-1001, HH-1002… — ' +
+    'this field is the number printed on the paper receipt (NO. 1244). Do not type the HH number here.</p>' +
     '<div class="ocr-grid">' +
     ocrReviewField('Sale date', 'ocr-sale-date', 'date', parsed.saleDate) +
     ocrReviewField('Written delivery date (if the receipt shows one)', 'ocr-delivery-date', 'date', parsed.deliveryDate) +
-    ocrReviewField('Invoice / order no.', 'ocr-invoice-no', 'text', parsed.invoiceNo) +
+    ocrReviewField('Receipt no. (on the paper receipt — not the HH order no.)', 'ocr-invoice-no', 'text', parsed.invoiceNo) +
     ocrReviewField('Customer name', 'ocr-name', 'text', parsed.customerName) +
     ocrReviewField('Customer mobile', 'ocr-phone', 'tel', parsed.customerPhone) +
     ocrReviewField('Item', 'ocr-item', 'text', parsed.item) +
@@ -1565,7 +1619,7 @@ function renderStaff() {
       (order.reminderSentAt ? ' · Reminder sent: ' + esc(new Date(order.reminderSentAt).toLocaleString('en-GB')) : '') + '</p>' +
       (order.receiptDetails
         ? '<p>On the receipt: ' +
-          (order.receiptDetails.invoiceNo ? 'No. ' + esc(order.receiptDetails.invoiceNo) + ' · ' : '') +
+          (order.receiptDetails.invoiceNo ? 'Receipt No. ' + esc(order.receiptDetails.invoiceNo) + ' (paper receipt — app order is ' + esc(order.id) + ') · ' : '') +
           (order.receiptDetails.total !== undefined && order.receiptDetails.total !== null ? 'Total AED ' + esc(order.receiptDetails.total) + ' · ' : '') +
           (order.receiptDetails.advance !== undefined && order.receiptDetails.advance !== null ? 'Advance AED ' + esc(order.receiptDetails.advance) + ' · ' : '') +
           (order.receiptDetails.balance !== undefined && order.receiptDetails.balance !== null ? 'Balance AED ' + esc(order.receiptDetails.balance) : '') +

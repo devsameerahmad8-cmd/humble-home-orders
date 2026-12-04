@@ -122,3 +122,54 @@ test('a bare 6-digit date with an impossible year is rejected, not trusted', () 
   const p = app.parseReceiptText('HUMBLE HOME\nNO. 9999\nDate: 21/10/22\nCust.Name TEST\nTOTAL 100\nTotal AED: 100\n');
   assert.equal(val(p, 'saleDate'), undefined);
 });
+
+test('invoice number: the three garbles seen on real reads of Inv 1244 are repaired', () => {
+  // "No. | 244" — the leading 1 read as a pipe (stored OCR_PASS2 fixture)
+  const pipe = app.parseReceiptText('Humble Home\nShop 0552669224 TRN NO:105104322000003\nNo. | 244 TAX INVOICE\nDate: 21/11/26\nCust.Name NAVEED\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(pipe, 'invoiceNo'), '1244');
+  assert.equal(pipe.invoiceNo.confidence, 'low'); // repaired — staff must check it
+  // "NO. 1 244" — digits split by a space
+  const split = app.parseReceiptText('NO. 1 244 TAX INVOICE\nDate: 21/11/26\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(split, 'invoiceNo'), '1244');
+  assert.equal(split.invoiceNo.confidence, 'low');
+  // "N0. 1244" — the O in NO read as a zero
+  const nzero = app.parseReceiptText('N0. 1244 TAX INVOICE\nDate: 21/11/26\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(nzero, 'invoiceNo'), '1244');
+  // the stored cleaned-pass fixture now reads 1244 too (it used to lose the 1)
+  const p2 = app.parseReceiptText(OCR_PASS2);
+  assert.equal(val(p2, 'invoiceNo'), '1244');
+  assert.equal(p2.invoiceNo.confidence, 'low');
+  // merged: the clean pass wins, so the merged number is high confidence
+  const merged = app.mergeParsedReceipts(app.parseReceiptText(OCR_PASS1), p2);
+  assert.equal(val(merged, 'invoiceNo'), '1244');
+  assert.equal(merged.invoiceNo.confidence, 'high');
+});
+
+test('invoice number: TRN, phones and "NO WARRANTY" can never become the invoice number', () => {
+  // TRN only, no invoice number on the page at all
+  const trn = app.parseReceiptText('Humble Home\nShop 0552669224 TRN NO:105104322000003\nTAX INVOICE\nDate: 21/11/26\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(trn, 'invoiceNo'), undefined);
+  // TRN digits split by a space by the reader — still the TRN, not an invoice
+  const trnSplit = app.parseReceiptText('TRN NO: 105104 322000003\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(trnSplit, 'invoiceNo'), undefined);
+  // "NO WARRANTY" has no digits after it
+  const warranty = app.parseReceiptText('NO WARRANTY APPLIES AFTER INSTALLATION.\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(warranty, 'invoiceNo'), undefined);
+  // staff phones are never the invoice number either
+  const phones = app.parseReceiptText('Ihtesham 0567884275\nWali 0527250955\nRashmi 0505184731\nBilal 0522307573\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(phones, 'invoiceNo'), undefined);
+});
+
+test('invoice number: a short 3-digit candidate loses to a clean 4-digit read', () => {
+  const p = app.parseReceiptText('NO. 244\nNO. 1244 TAX INVOICE\nDate: 21/11/26\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(p, 'invoiceNo'), '1244');
+  assert.equal(p.invoiceNo.confidence, 'high');
+});
+
+test('review panel: receipt number is shown as the PAPER number, never mixed with the HH order number', () => {
+  const html = app.ocrReviewHTML(app.parseReceiptText(TYPED_1244), true, '');
+  assert.ok(html.includes('Receipt no. (on the paper receipt — not the HH order no.)'), 'label must separate receipt no. from HH order no.');
+  assert.ok(!html.includes('Invoice / order no.'), 'old merged label must be gone');
+  assert.ok(html.includes('NOT the app order no.'), 'panel must warn staff not to type the HH number here');
+  assert.ok(html.includes('1244'), 'the read receipt number must show in the panel');
+});
