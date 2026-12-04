@@ -14,11 +14,11 @@
  * - Deadline reminder: ONLY +971 55 485 0711 (digits 971554850711),
  *   the Humble Home website phone. NOT the customer, NOT the team number.
  * - Reminder date = deadline minus 2 days.
- * - Delivery rule (confirmed by Sameer, 2026-12-03, from his paper
- *   receipts: Invoice 1244 Naveed 21/11 sofa bed AED 5250; LPO 1234
- *   2/12 sofa bed 230x180; Invoice 1197 pillow covers AED 250):
- *   deadline = sale date on the receipt + 7 days, so the reminder
- *   (deadline − 2 days) = sale date + 5 days. If a receipt shows a
+ * - Delivery rule — PERMANENT (confirmed by Sameer, 2026-12-03, and
+ *   locked in again 2026-12-04): deadline is ALWAYS sale date + 7 days,
+ *   NEVER 10 days. Reminder = deadline − 2 days = sale date + 5 days.
+ *   (Paper receipts: Invoice 1244 Naveed 21/11 sofa bed AED 5250;
+ *   LPO 1234 2/12 sofa bed 230x180; Invoice 1197 pillow covers AED 250.) If a receipt shows a
  *   written delivery date, that written date is used instead and the
  *   difference from the 7-day date is shown — never silently overridden.
  *
@@ -57,7 +57,7 @@ var STORAGE_KEY = 'humblehome.order-requests.v1';
 var MAX_REQUESTS = 50;
 var FIRST_ORDER_NUMBER = 1001;
 var REMINDER_DAYS_BEFORE_DEADLINE = 2;
-var DELIVERY_DAYS_FROM_SALE = 7; // deadline = sale date + 7 days
+var DELIVERY_DAYS_FROM_SALE = 7; // PERMANENT rule (Sameer 2026-12-04): deadline is ALWAYS sale + 7 days, NEVER 10 days
 var MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 
 var TEAM_WHATSAPP_DIGITS = '971522307573'; // +971 52 230 7573
@@ -133,6 +133,247 @@ function deadlineNote(order) {
   }
   if (order.deadlineSource === 'manual') { return 'Set by hand (not from the sale date).'; }
   return '';
+}
+
+
+/* ---------- professional date picker ----------
+ * Replaces the plain native <input type="date"> everywhere (staff
+ * sale / written / deadline dates, OCR review dates, customer
+ * free-visit date). One shared calendar popup, Humble Home style:
+ * tap the calendar button (or the field) and a calendar opens with
+ * month navigation (‹ ›), today highlighted in gold outline, the
+ * chosen date filled gold, days from the next/previous month shown
+ * faint. Typing still works as a fallback — DD/MM/YYYY, 21 Nov 2026
+ * or 2026-11-21 are all accepted; a date that cannot be read is
+ * ignored and the field goes back to the last good date.
+ * The value the app works with is always the ISO date (YYYY-MM-DD)
+ * in a hidden input carrying the original class (sale-date-input,
+ * ocr-sale-date, order-visit, …), so every existing reader —
+ * deadline = sale + 7 days, reminder = sale + 5 days — works
+ * exactly as before, unchanged. The visible field only shows the
+ * date nicely ("21 Nov 2026"). No external library, no build step. */
+var DP_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'];
+var DP_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var DP_MONTH_INDEX = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+function dpValidDate(y, m, d) {
+  if (!y || !m || !d || y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) { return undefined; }
+  var dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() + 1 !== m || dt.getDate() !== d) { return undefined; }
+  return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+
+function formatDisplayDate(iso) {
+  if (!iso) { return ''; }
+  var p = String(iso).split('-');
+  if (p.length !== 3) { return ''; }
+  var dt = new Date(+p[0], +p[1] - 1, +p[2]);
+  if (Number.isNaN(dt.getTime()) || dt.getDate() !== +p[2]) { return ''; }
+  return dt.getDate() + ' ' + DP_MONTHS_SHORT[dt.getMonth()] + ' ' + dt.getFullYear();
+}
+
+function parseTypedDate(str) {
+  var s = String(str || '').trim().toLowerCase();
+  if (!s) { return undefined; }
+  var m;
+  m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  if (m) { return dpValidDate(+m[1], +m[2], +m[3]); }
+  m = /^(\d{1,2})[\/\-. ](\d{1,2})[\/\-. ](\d{2,4})$/.exec(s);
+  if (m) {
+    var y = +m[3]; if (y < 100) { y += 2000; }
+    return dpValidDate(y, +m[2], +m[1]);
+  }
+  m = /^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/.exec(s);
+  if (m && DP_MONTH_INDEX[m[2].slice(0, 3)]) {
+    return dpValidDate(+m[3], DP_MONTH_INDEX[m[2].slice(0, 3)], +m[1]);
+  }
+  m = /^([a-z]+)\s+(\d{1,2}),?\s+(\d{4})$/.exec(s);
+  if (m && DP_MONTH_INDEX[m[1].slice(0, 3)]) {
+    return dpValidDate(+m[3], DP_MONTH_INDEX[m[1].slice(0, 3)], +m[2]);
+  }
+  return undefined;
+}
+
+/* One date field: hidden ISO input (original class — the app reads
+ * this) + visible display input + calendar button. */
+function datePickerInput(cls, isoValue, extra) {
+  /* A missing OCR date keeps its red highlight — on the visible
+   * display field, not just the hidden ISO input. */
+  var displayCls = 'dp-display' + (String(cls).indexOf('ocr-missing') !== -1 ? ' ocr-missing' : '');
+  return '<span class="dp-wrap">' +
+    '<input type="hidden" class="' + cls + '" value="' + esc(isoValue || '') + '"' + (extra || '') + '>' +
+    '<input type="text" class="' + displayCls + '" value="' + esc(formatDisplayDate(isoValue)) + '" placeholder="DD/MM/YYYY" inputmode="numeric" autocomplete="off">' +
+    '<button type="button" class="dp-toggle" aria-label="Choose a date">&#128197;</button>' +
+    '</span>';
+}
+
+var dpPopup = null, dpHidden = null, dpDisplay = null, dpYear = 0, dpMonth = 0;
+
+function dpClose() {
+  if (dpPopup) { dpPopup.hidden = true; }
+  dpHidden = null; dpDisplay = null;
+}
+
+function dpRender() {
+  if (!dpPopup || !dpHidden) { return; }
+  var todayIso = toDateInput(new Date());
+  var selected = dpHidden.value || '';
+  var first = new Date(dpYear, dpMonth - 1, 1);
+  var offset = (first.getDay() + 6) % 7; /* Monday first */
+  var days = new Date(dpYear, dpMonth, 0).getDate();
+  var prevDays = new Date(dpYear, dpMonth - 1, 0).getDate();
+  var html = '<div class="dp-head">' +
+    '<button type="button" class="dp-nav" data-dp-nav="-1" aria-label="Previous month">&#8249;</button>' +
+    '<strong>' + DP_MONTHS[dpMonth - 1] + ' ' + dpYear + '</strong>' +
+    '<button type="button" class="dp-nav" data-dp-nav="1" aria-label="Next month">&#8250;</button></div>' +
+    '<div class="dp-week"><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span></div>' +
+    '<div class="dp-days">';
+  for (var i = 0; i < 42; i++) {
+    var d, m = dpMonth, y = dpYear, other = false;
+    if (i < offset) { d = prevDays - offset + 1 + i; m = dpMonth - 1; other = true; }
+    else if (i >= offset + days) { d = i - offset - days + 1; m = dpMonth + 1; other = true; }
+    else { d = i - offset + 1; }
+    if (m < 1) { m = 12; y = dpYear - 1; }
+    if (m > 12) { m = 1; y = dpYear + 1; }
+    var iso = dpValidDate(y, m, d);
+    var cls = 'dp-day' + (other ? ' dp-other' : '') +
+      (iso === todayIso ? ' dp-today' : '') + (iso === selected ? ' dp-selected' : '');
+    html += '<button type="button" class="' + cls + '" data-dp-day="' + (iso || '') + '">' + d + '</button>';
+  }
+  html += '</div><div class="dp-foot"><button type="button" class="dp-today-btn">Today</button>' +
+    '<span class="dp-hint">Or type the date — DD/MM/YYYY</span></div>';
+  dpPopup.innerHTML = html;
+  var navs = dpPopup.querySelectorAll ? dpPopup.querySelectorAll('[data-dp-nav]') : [];
+  for (var n = 0; n < navs.length; n++) {
+    (function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        dpMonth += parseInt(btn.getAttribute('data-dp-nav'), 10);
+        if (dpMonth < 1) { dpMonth = 12; dpYear--; }
+        if (dpMonth > 12) { dpMonth = 1; dpYear++; }
+        dpRender();
+      });
+    })(navs[n]);
+  }
+  var daysBtns = dpPopup.querySelectorAll ? dpPopup.querySelectorAll('[data-dp-day]') : [];
+  for (var k = 0; k < daysBtns.length; k++) {
+    (function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var iso = btn.getAttribute('data-dp-day');
+        if (iso) { dpPick(iso); }
+      });
+    })(daysBtns[k]);
+  }
+  var todayBtn = dpPopup.querySelector ? dpPopup.querySelector('.dp-today-btn') : null;
+  if (todayBtn) {
+    todayBtn.addEventListener('click', function (e) { e.stopPropagation(); dpPick(toDateInput(new Date())); });
+  }
+}
+
+function dpPick(iso) {
+  if (dpHidden) { dpHidden.value = iso; }
+  if (dpDisplay) { dpDisplay.value = formatDisplayDate(iso); }
+  dpClose();
+}
+
+function dpOpen(hidden, display) {
+  if (!hidden || !display || typeof document === 'undefined' || !document.body) { return false; }
+  if (!dpPopup) {
+    dpPopup = document.createElement('div');
+    dpPopup.className = 'dp-cal';
+    dpPopup.hidden = true;
+    document.body.appendChild(dpPopup);
+  }
+  dpHidden = hidden; dpDisplay = display;
+  var base = hidden.value ? new Date(hidden.value + 'T12:00:00') : new Date();
+  if (Number.isNaN(base.getTime())) { base = new Date(); }
+  dpYear = base.getFullYear(); dpMonth = base.getMonth() + 1;
+  dpRender();
+  try {
+    var rect = display.getBoundingClientRect ? display.getBoundingClientRect() : null;
+    if (rect) {
+      dpPopup.style.position = 'fixed';
+      dpPopup.style.left = Math.max(8, Math.min(rect.left, (window.innerWidth || 800) - 320)) + 'px';
+      var top = rect.bottom + 6;
+      if (top + 320 > (window.innerHeight || 800)) { top = Math.max(8, rect.top - 326); }
+      dpPopup.style.top = top + 'px';
+      dpPopup.style.zIndex = '50';
+    }
+  } catch (e) { /* popup still opens, just unpositioned */ }
+  dpPopup.hidden = false;
+  return true;
+}
+
+/* Typing fallback: on leaving the display field, a readable date is
+ * kept (and the hidden ISO updated); anything unreadable reverts
+ * to the last good date instead of storing a wrong one. */
+function dpCommitTyped(display) {
+  if (!display || !display.parentNode || !display.parentNode.querySelector) { return; }
+  var hidden = display.parentNode.querySelector('input[type="hidden"]');
+  if (!hidden) { return; }
+  var raw = display.value.trim();
+  if (!raw) { hidden.value = ''; display.value = ''; return; }
+  var iso = parseTypedDate(raw);
+  if (iso) { hidden.value = iso; display.value = formatDisplayDate(iso); }
+  else { display.value = formatDisplayDate(hidden.value); }
+}
+
+function dpClosest(el, cls) {
+  var node = el;
+  while (node) {
+    if (node.classList && node.classList.contains && node.classList.contains(cls)) { return node; }
+    if (node.className && typeof node.className === 'string' && node.className.split(' ').indexOf(cls) !== -1) { return node; }
+    node = node.parentNode;
+  }
+  return null;
+}
+
+var dpBound = false;
+function bindDatePicker() {
+  if (dpBound || typeof document === 'undefined' || !document.addEventListener) { return; }
+  dpBound = true;
+  document.addEventListener('click', function (e) {
+    var t = e.target || {};
+    var toggle = dpClosest(t, 'dp-toggle');
+    if (toggle) {
+      var wrap = dpClosest(toggle, 'dp-wrap');
+      if (wrap && wrap.querySelector) {
+        var hidden = wrap.querySelector('input[type="hidden"]');
+        var display = wrap.querySelector('.dp-display');
+        if (hidden && display) {
+          if (dpPopup && !dpPopup.hidden && dpHidden === hidden) { dpClose(); }
+          else { dpOpen(hidden, display); }
+        }
+      }
+      return;
+    }
+    var display = dpClosest(t, 'dp-display');
+    if (display) {
+      var wrap2 = dpClosest(display, 'dp-wrap');
+      if (wrap2 && wrap2.querySelector) {
+        var h2 = wrap2.querySelector('input[type="hidden"]');
+        if (h2) { dpOpen(h2, display); }
+      }
+      return;
+    }
+    if (dpPopup && !dpPopup.hidden && !dpClosest(t, 'dp-cal')) { dpClose(); }
+  });
+  document.addEventListener('focusout', function (e) {
+    var t = e.target || {};
+    if (t.classList && t.classList.contains && t.classList.contains('dp-display')) { dpCommitTyped(t); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { dpClose(); }
+    if (e.key === 'Enter' && e.target && e.target.classList && e.target.classList.contains &&
+        e.target.classList.contains('dp-display')) {
+      dpCommitTyped(e.target);
+      dpClose();
+    }
+  });
 }
 
 /* ---------- receipt OCR (in-browser, Tesseract.js) ----------
@@ -972,14 +1213,14 @@ function updateOrder(id, patch) {
 }
 
 /* ---------- OCR review state ----------
- * ocrStates[orderId] — per-order OCR result, kept in memory only (not
+ * newReceiptOcr — the walk-in receipt read, kept in memory only (not
  * localStorage): {status:'reading'|'done'|'failed', progress, text,
- * parsed, confidence, error}. newReceiptOcr — the same, for a walk-in
- * receipt with no online order yet, plus the photo data URL.
+ * parsed, confidence, error}, plus the photo data URL. There is only
+ * ONE receipt upload (the big one at the top of the staff page), so
+ * there is no per-order OCR state any more.
  * The review panel NEVER sends anything by itself. Staff check the
  * values, correct any field, then tap "Use these details". The manual
  * fields on the card stay visible below the panel either way. */
-var ocrStates = {};
 var newReceiptOcr = null;
 
 function ocrBadge(f) {
@@ -991,6 +1232,12 @@ function ocrBadge(f) {
 function ocrReviewField(label, cls, type, f, extra) {
   var value = f ? f.value : '';
   var missing = !f ? ' ocr-missing' : '';
+  if (type === 'date') {
+    /* Professional calendar picker (hidden ISO input keeps the
+     * original class, so readOcrReview() reads it unchanged). */
+    return '<div class="ocr-field"><label>' + esc(label) + ' ' + ocrBadge(f) +
+      datePickerInput(cls + missing, value, extra) + '</label></div>';
+  }
   return '<div class="ocr-field"><label>' + esc(label) + ' ' + ocrBadge(f) +
     '<input type="' + type + '" class="' + cls + missing + '" value="' + esc(value) + '"' +
     (extra || '') + '></label></div>';
@@ -1144,26 +1391,6 @@ function createReceiptOrder(values, parsed, photoDataUrl, photoName) {
   return order;
 }
 
-function startOrderOcr(orderId, file) {
-  ocrStates[orderId] = { status: 'reading', progress: 0 };
-  renderStaff();
-  runReceiptOcr(file, function (pct) {
-    var el = document.getElementById('ocr-progress-' + orderId);
-    if (el) { el.textContent = pct + '%'; }
-    if (ocrStates[orderId]) { ocrStates[orderId].progress = pct; }
-  }).then(function (res) {
-    res.parsed.rawText = res.text;
-    res.parsed.ocrConfidence = res.confidence;
-    ocrStates[orderId] = { status: 'done', text: res.text, parsed: res.parsed, confidence: res.confidence };
-    renderStaff();
-    toast('Receipt read. Check the details below and fix anything wrong before using them.');
-  }).catch(function (err) {
-    ocrStates[orderId] = { status: 'failed', error: err && err.message ? err.message : 'Could not read the receipt.' };
-    renderStaff();
-    toast('Could not read the receipt automatically. Type the details by hand below — the manual fields are still there.');
-  });
-}
-
 /* ---------- UI ---------- */
 
 var toastTimer = null;
@@ -1225,26 +1452,6 @@ function showReceipt(order) {
     document.getElementById('order-form-wrap').hidden = false;
     document.getElementById('order-receipt').hidden = true;
   };
-}
-
-/* The OCR panel for one order card. The manual fields on the card
- * are NOT inside this panel — they stay visible below it either way. */
-function ocrPanelForOrder(order) {
-  var state = ocrStates[order.id];
-  if (!state) { return ''; }
-  if (state.status === 'reading') {
-    return '<div class="ocr-review"><p class="ocr-status">Reading the receipt… <span id="ocr-progress-' + esc(order.id) + '">' +
-      (state.progress || 0) + '%</span> — this can take 20–60 seconds. ' +
-      'The manual fields below stay there — you can type while it reads.</p></div>';
-  }
-  if (state.status === 'failed') {
-    return '<div class="ocr-review"><h4>Could not read the receipt automatically</h4>' +
-      '<p class="note">' + esc(state.error || 'The receipt could not be read.') +
-      ' The manual fields below are still there — type the sale date and details by hand.</p></div>';
-  }
-  var conf = state.confidence !== null && state.confidence !== undefined
-    ? 'Receipt read — reader confidence ' + state.confidence + '%.' : 'Receipt read.';
-  return ocrReviewHTML(state.parsed, false, conf);
 }
 
 /* ---------- reminder queue ----------
@@ -1364,22 +1571,19 @@ function renderStaff() {
           (order.ocrReviewed ? ' · <em>checked by staff</em>' : '') + '</p>'
         : '') +
       '<div class="staff-steps">' +
-      '<label class="upload-drop upload-drop-small" for="photo-' + esc(order.id) + '">' +
-      '<span class="upload-drop-icon" aria-hidden="true">+</span>' +
-      '<span class="upload-drop-title">Tap to upload the receipt photo</span>' +
-      '<span class="upload-drop-sub">The app reads it for you · max 2 MB · Nothing is sent until you check it</span></label>' +
-      '<input type="file" accept="image/*" class="photo-input visually-hidden" id="photo-' + esc(order.id) + '">' +
       (order.receiptPhoto ? '<p><img class="receipt-photo receipt-photo-large" src="' + esc(order.receiptPhoto) + '" alt="Receipt photo for ' + esc(order.id) + '"></p>' : '') +
-      ocrPanelForOrder(order) +
-      '<label>2. Sale date, as shown on the receipt — type it by hand, or use the auto-read above: <input type="date" class="sale-date-input" value="' + esc(order.saleDate || '') + '"></label> ' +
+      '<p class="note">Receipt photo: there is only ONE upload on this page — the big one at the top, for staff only. ' +
+      'It creates a new order from the receipt (walk-in / paper-only orders). For this order, which was placed online, ' +
+      'do NOT re-upload its receipt at the top — that would make a second order. Type the sale date by hand below instead.</p>' +
+      '<label>1. Sale date, as shown on the receipt — tap the calendar, or type it: ' + datePickerInput('sale-date-input', order.saleDate || '') + '</label> ' +
       '<button type="button" class="btn-outline set-sale-date">Set sale date — deadline = sale + 7 days</button>' +
-      '<label>3. Written delivery date on the receipt (optional — only if the receipt shows one): <input type="date" class="written-date-input" value="' + esc(order.writtenDeadline || '') + '"></label> ' +
+      '<label>2. Written delivery date on the receipt (optional — only if the receipt shows one): ' + datePickerInput('written-date-input', order.writtenDeadline || '') + '</label> ' +
       '<button type="button" class="btn-outline set-written-date">Use written date instead</button>' +
-      '<label>Deadline (auto-filled from the sale date, or the written date above — you can still change it): <input type="date" class="deadline-input" value="' + esc(order.deadline || '') + '"></label> ' +
+      '<label>3. Deadline (auto-filled from the sale date, or the written date above — you can still change it): ' + datePickerInput('deadline-input', order.deadline || '') + '</label> ' +
       '<button type="button" class="btn-outline set-deadline">Set deadline by hand</button>' +
       '<div class="actions">' +
       (order.phoneDigits
-        ? '<a class="btn-primary send-receipt" href="' + esc(customerReceiptPhotoLink(order)) + '" target="_blank" rel="noopener">3. Send receipt on WhatsApp</a> '
+        ? '<a class="btn-primary send-receipt" href="' + esc(customerReceiptPhotoLink(order)) + '" target="_blank" rel="noopener">Send receipt on WhatsApp</a> '
         : '<p class="note">No customer phone on this order yet — add one (from the receipt, above) to send the receipt on WhatsApp.</p>') +
       '<button type="button" class="btn-outline mark-sent">Receipt sent</button> ' +
       (order.receiptPhoto ? '<button type="button" class="btn-outline download-photo">Download receipt photo</button> ' : '') +
@@ -1397,57 +1601,6 @@ function renderStaff() {
       updateOrder(order.id, { status: e.target.value });
       toast('Status for ' + order.id + ' updated.');
     });
-    card.querySelector('.photo-input').addEventListener('change', function (e) {
-      var file = e.target.files && e.target.files[0];
-      if (!file) { return; }
-      if (!file.type.startsWith('image/')) { toast('Please choose a photo of the receipt.'); return; }
-      if (file.size > MAX_PHOTO_BYTES) {
-        toast('That photo is over 2 MB — please take a smaller photo or a screenshot of it.');
-        return;
-      }
-      var reader = new FileReader();
-      reader.onload = function () {
-        var dataUrl = String(reader.result || '');
-        if (dataUrl) {
-          updateOrder(order.id, { receiptPhoto: dataUrl, receiptPhotoName: file.name });
-          toast('Receipt photo saved for ' + order.id + '. Reading it now — check the details below.');
-          /* Upload-only flow: reading starts from the photo alone.
-           * Manual fields stay on the card below, whatever the read finds. */
-          startOrderOcr(order.id, file);
-        }
-      };
-      reader.onerror = function () { toast('Could not read that photo. Please try again.'); };
-      reader.readAsDataURL(file);
-      e.target.value = '';
-    });
-    /* OCR review buttons — only present after a read finishes. */
-    var ocrUse = card.querySelector('.ocr-use');
-    if (ocrUse) {
-      ocrUse.addEventListener('click', function () {
-        var panel = card.querySelector('.ocr-review');
-        var state = ocrStates[order.id];
-        if (!panel || !state || !state.parsed) { return; }
-        var values = readOcrReview(panel);
-        if (!values.saleDate && !values.deliveryDate && !values.invoiceNo && !values.name && !values.item) {
-          toast('Nothing was read that can be used — type the details by hand below instead.');
-          return;
-        }
-        applyOcrToOrder(order.id, values, state.parsed);
-        delete ocrStates[order.id];
-        toast('Details from the receipt saved for ' + order.id +
-          (values.saleDate ? '. Deadline is ' + deadlineForSaleDate(values.saleDate) + ' (sale + 7 days).' : '.') +
-          ' Check the manual fields below — you can still change any of them.');
-        renderStaff();
-      });
-    }
-    var ocrSkip = card.querySelector('.ocr-skip');
-    if (ocrSkip) {
-      ocrSkip.addEventListener('click', function () {
-        delete ocrStates[order.id];
-        toast('Skipped the auto-read. Type the details by hand below — the manual fields are still there.');
-        renderStaff();
-      });
-    }
     card.querySelector('.set-sale-date').addEventListener('click', function () {
       var value = card.querySelector('.sale-date-input').value;
       if (!value) { toast('Type the sale date as shown on the receipt first.'); return; }
@@ -1719,6 +1872,7 @@ document.getElementById('order-form').addEventListener('submit', function (e) {
 });
 
 window.addEventListener('hashchange', showPage);
+bindDatePicker();
 bindNewReceiptUpload();
 showPage();
 // Shared store + automatic reminders: check /api/config, then pull

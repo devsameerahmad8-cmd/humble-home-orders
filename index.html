@@ -65,7 +65,7 @@
           </div>
           <div class="form-group">
             <label for="order-visit">Preferred free-visit date (optional)</label>
-            <input id="order-visit" type="date">
+            <span class="dp-wrap"><input type="hidden" id="order-visit" value=""><input type="text" class="dp-display" value="" placeholder="DD/MM/YYYY" inputmode="numeric" autocomplete="off"><button type="button" class="dp-toggle" aria-label="Choose a date">&#128197;</button></span>
           </div>
           <div class="form-group">
             <label for="order-notes">Notes (optional)</label>
@@ -123,7 +123,7 @@
       <p class="note">Handwriting is not read perfectly — printed dates and numbers read best. Sameer will tell the team to write clearly on the receipts so the auto-read works better. Always check the details below before creating the order.</p>
     </div>
     <div id="reminders-queue"></div>
-    <p class="hint">Just upload the receipt photo — the app reads the sale date, invoice number, customer, item and amounts from it and shows you what it read. Check it, fix anything wrong, then tap "Use these details". The deadline fills in as sale date + 7 days, the reminder as sale + 5 days. <strong>Uploading a receipt sends nothing to +971 55 485 0711</strong> — the only message to that number is the reminder in the queue above, on its due day (deadline − 2 days), with all the order information in it. <strong>The manual fields stay below on every order</strong> — you can always type or fix any field by hand, and if the auto-read cannot work (no internet, unclear handwriting) the manual fields are the fallback. The 2-day reminder (sale + 5 days when auto-calculated) goes <strong>only</strong> to +971 55 485 0711 (the Humble Home website phone) — nowhere else, never to the customer.</p>
+    <p class="hint">There is only ONE receipt upload on this page — the big one at the top, for staff only. Customers never upload a receipt: they place an order on the other page, and staff upload the receipt here. Upload the photo — the app reads the sale date, invoice number, customer, item and amounts from it and shows you what it read. Check it, fix anything wrong, then tap "Use these details". The deadline fills in as sale date + 7 days, always — never 10 days — and the reminder as sale + 5 days. <strong>Uploading a receipt sends nothing to +971 55 485 0711</strong> — the only message to that number is the reminder in the queue above, on its due day (deadline − 2 days), with all the order information in it. <strong>The manual fields stay below on every order</strong> — you can always type or fix any field by hand, and if the auto-read cannot work (no internet, unclear handwriting) the manual fields are the fallback. The 2-day reminder (sale + 5 days when auto-calculated) goes <strong>only</strong> to +971 55 485 0711 (the Humble Home website phone) — nowhere else, never to the customer.</p>
     <div id="orders-list"></div>
     <p id="orders-empty" class="note">No orders yet in this browser. Orders placed here are stored in this browser only until the shared store is set up — see the setup guide.</p>
   </section>

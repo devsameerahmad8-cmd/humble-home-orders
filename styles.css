@@ -224,7 +224,6 @@ strong, b { font-weight: 700; color: var(--color-primary); }
 }
 .order-card h3 { margin-top: 0; }
 .staff-steps label { display: block; margin: 14px 0; font-weight: 600; font-size: 13px; letter-spacing: 0.04em; color: var(--color-primary); }
-.staff-steps input[type="date"], .staff-steps input[type="file"] { font-weight: 400; margin-left: 6px; }
 .receipt-photo { max-width: 100%; max-height: 320px; border: 1px solid var(--color-divider); border-radius: var(--radius-sm); }
 .status-select { padding: 8px; font: inherit; border: 1px solid var(--color-divider); border-radius: var(--radius-sm); }
 .limits { border-top: 1px solid var(--color-divider); padding-top: 20px; margin-top: 32px; font-size: 14px; color: var(--color-text); }
@@ -305,14 +304,90 @@ strong, b { font-weight: 700; color: var(--color-primary); }
 }
 .upload-drop-title { display: block; margin-top: 8px; font-size: 19px; font-weight: 700; color: var(--color-primary); }
 .upload-drop-sub { display: block; margin-top: 6px; font-size: 13px; font-weight: 400; color: var(--color-text); }
-.upload-drop-small { padding: 22px 16px; margin: 12px 0; }
-.upload-drop-small .upload-drop-icon { font-size: 36px; }
-.upload-drop-small .upload-drop-title { font-size: 16px; }
 .receipt-photo-large { width: 100%; max-height: 480px; object-fit: contain; background: var(--color-white); }
 .upload-progress { margin: 12px 0; }
 .upload-progress-bar { height: 10px; background: #ece5d8; border-radius: var(--radius-pill); overflow: hidden; }
 .upload-progress-bar span { display: block; height: 100%; width: 0; background: var(--color-accent); transition: width 0.3s ease; }
 .upload-progress-text { font-weight: 600; color: var(--color-primary); }
+
+/* Professional date picker — Humble Home style: cream card, near-black
+   text, dark gold for today / the chosen date. Big tap targets, so it
+   works on a phone. */
+.dp-wrap { display: inline-flex; align-items: center; gap: 8px; }
+.dp-display {
+  width: 150px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  color: var(--color-primary);
+  background: var(--color-white);
+}
+.dp-display:focus { outline: none; border-color: var(--color-accent); box-shadow: 0 0 0 3px rgba(162, 123, 53, 0.15); }
+.dp-display.ocr-missing { border-color: var(--color-danger); background: #fdf0f0; }
+.dp-toggle {
+  width: 44px; height: 44px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-secondary);
+  font-size: 20px; line-height: 1;
+  cursor: pointer;
+  flex: none;
+}
+.dp-toggle:hover { background: var(--color-accent); }
+.dp-cal {
+  width: 312px; max-width: calc(100vw - 16px);
+  background: var(--color-white);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  box-shadow: 0 16px 48px rgba(11, 11, 10, 0.18);
+  padding: 16px;
+  font-family: var(--font-family);
+  color: var(--color-primary);
+}
+.dp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.dp-head strong { font-family: var(--font-heading); font-size: 18px; font-weight: 500; text-transform: none; }
+.dp-nav {
+  width: 40px; height: 40px;
+  border: 1px solid var(--color-divider);
+  border-radius: 50%;
+  background: var(--color-secondary);
+  font-size: 22px; line-height: 1;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.dp-nav:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.dp-week, .dp-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.dp-week span { font-size: 12px; font-weight: 700; color: var(--color-text); padding: 4px 0; }
+.dp-day {
+  height: 40px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  font: inherit; font-size: 14px;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.dp-day:hover { border-color: var(--color-accent); }
+.dp-day.dp-other { color: #b9b2a4; }
+.dp-day.dp-today { border-color: var(--color-accent); font-weight: 700; }
+.dp-day.dp-selected { background: var(--color-accent); color: #fff; font-weight: 700; }
+.dp-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; gap: 10px; }
+.dp-today-btn {
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  padding: 8px 16px;
+  font: inherit; font-size: 13px; font-weight: 700;
+  color: var(--color-primary);
+  cursor: pointer;
+}
+.dp-today-btn:hover { background: var(--color-primary); color: #fff; }
+.dp-hint { font-size: 12px; color: var(--color-text); }
+@media (max-width: 640px) {
+  .dp-display { width: 140px; }
+  .dp-cal { width: calc(100vw - 16px); }
+}
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
   background: var(--color-primary); color: #fff; padding: 14px 20px;

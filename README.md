@@ -26,14 +26,27 @@ so it runs anywhere a static site runs.
 2. **Order goes to WhatsApp +971 52 230 7573** (team number) via a `wa.me`
    link with the order text ready.
 3. **Staff** — `index.html#/orders`: a Humble Home staff member (NOT the
-   customer) **just uploads the receipt photo** — the app reads it in the
+   customer) **just uploads the receipt photo** — there is only ONE upload
+   on the staff page, the big one at the top. The second upload that used
+   to sit on every order card was removed 2026-12-04 at Sameer's
+   instruction ("only staff can access this website… the staff will
+   itself upload the file, not the others"): customers never upload a
+   receipt, and staff upload it once at the top, which creates the order
+   from the receipt. For an order already placed online, staff type the
+   sale date by hand on its card instead of re-uploading the receipt
+   (that would make a second order). The app reads the photo in the
    browser with Tesseract.js (CDN) and auto-fills the sale date, invoice
    number, customer name and mobile, item, total, advance and balance.
    Staff see what was read in a **"Check what was read" panel, fix any
    wrong value, then tap "Use these details"** — nothing is sent to the
    customer with unreviewed values. The deadline fills in as
-   **sale date + 7 days** (confirmed by Sameer, 2026-12-03, from his paper
-   receipts), so the 2-day reminder is due on **sale date + 5 days**.
+   **sale date + 7 days — ALWAYS, permanently, never 10 days**
+   (confirmed by Sameer, 2026-12-03, locked in again 2026-12-04; pinned
+   by a test: 21/11/2026 → deadline 28/11/2026), so the 2-day reminder
+   is due on **sale date + 5 days**. All dates are picked with a
+   professional calendar popup (month navigation, today highlighted,
+   chosen date filled gold, typing DD/MM/YYYY still works) — picking a
+   sale date still auto-fills the deadline as sale + 7, always.
    If the receipt shows a **written delivery date**, that is used instead
    and the difference from the 7-day date is shown, never silently
    overridden (e.g. LPO 1234: sale 2/12/2026, written delivery 7/12/2026 —
@@ -130,7 +143,8 @@ npm test   # reminder / due-date / template tests (api/_lib/*)
   server-side). Do not publish it open — it shows customer names and
   phone numbers.
 - The deadline is read from the receipt photo by OCR (see above) and
-  calculated from the sale date (sale + 7 days); a written delivery
+  calculated from the sale date — **sale + 7 days, ALWAYS, permanently,
+  never 10 days** (Sameer, 2026-12-04); a written delivery
   date on the receipt overrides it, with the difference shown. Staff
   can still type or change the sale date / deadline by hand — the
   manual fields always stay on the page.
