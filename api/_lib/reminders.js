@@ -78,6 +78,49 @@ function dueReminders(orders, today) {
   return (orders || []).filter((o) => isDueForReminder(o, today));
 }
 
+/**
+ * Email window (confirmed by Sameer, 2026-12-04): the email goes out
+ * on the reminder due day (deadline − 2 days = sale + 5 days) and
+ * NEVER on the deadline day itself — no second reminder on the
+ * deadline. The day after the due day is only a retry window: if
+ * the due-day send failed it is retried then, because a failed
+ * email must not be marked sent. From the deadline day on, the
+ * email never goes out; the staff one-tap queue is the fallback.
+ * (WhatsApp keeps its existing catch-up behaviour; only the email
+ * channel has this window.)
+ */
+function isEmailDue(order, today) {
+  if (!order || !order.deadline) { return false; }
+  today = today || todayInPakistan();
+  const due = reminderDateFor(order.deadline);
+  return Boolean(due) && due <= today && today < order.deadline;
+}
+
+/**
+ * Which channels still need sending for one order, for the cron run.
+ * Email: only inside its window above, and only if not already sent.
+ * WhatsApp: only if configured, and only if not already sent.
+ * `options` = { whatsappConfigured: boolean }, `today` = YYYY-MM-DD.
+ */
+function reminderChannelsPending(order, options, today) {
+  today = today || todayInPakistan();
+  const pending = [];
+  if (!order.reminderEmailSentAt && isEmailDue(order, today)) {
+    pending.push('email');
+  }
+  if (options && options.whatsappConfigured && !order.reminderWhatsappSentAt) {
+    pending.push('whatsapp');
+  }
+  return pending;
+}
+
+/** Orders the cron has anything to do for on this run. */
+function cronDueReminders(orders, today, options) {
+  today = today || todayInPakistan();
+  return (orders || []).filter((o) =>
+    isDueForReminder(o, today) && reminderChannelsPending(o, options, today).length > 0);
+}
+
 function money(v) {
   return v === undefined || v === null || v === '' ? '—' : String(v);
 }
@@ -153,6 +196,9 @@ module.exports = {
   reminderStatusFor,
   isDueForReminder,
   dueReminders,
+  isEmailDue,
+  reminderChannelsPending,
+  cronDueReminders,
   reminderMessage,
   reminderTemplateParams,
 };

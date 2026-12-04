@@ -6,15 +6,20 @@
  */
 const { storeConfigured } = require('./_lib/store');
 const { whatsappStatus } = require('./_lib/whatsapp');
+const { emailStatus } = require('./_lib/email');
 const { TEMPLATE_NAME } = require('./_lib/reminders');
 
 module.exports = function handler(req, res) {
   const cloud = storeConfigured();
   const wa = whatsappStatus();
+  const email = emailStatus();
   res.status(200).json({
     cloudConfigured: cloud,
     whatsappConfigured: wa.configured,
-    autoReminders: cloud && wa.configured,
+    autoReminders: cloud && (wa.configured || email.configured),
+    autoEmailReminders: cloud && email.configured,
+    emailConfigured: email.configured,
+    reminderEmails: email.reminderEmails,
     templateName: TEMPLATE_NAME,
     reminderNumber: '+971 55 485 0711',
     cronSecretSet: Boolean(process.env.CRON_SECRET),

@@ -21,11 +21,42 @@ stay editable and the OCR review step stays.
    day at **04:00 UTC = 09:00 PKT** (see `vercel.json`). It picks the
    orders whose reminder is due that day and not yet sent, sends each
    one, and marks it Sent in Firestore so it is never sent twice.
-3. **WhatsApp Cloud API** — the sender is a serverless function, not
+3. **Email (added 2026-12-04, the main route now)** — the reminder is
+   emailed to BOTH `enquiry@humblehomefurniture.com` AND
+   `humblehome2025@gmail.com` via the same FormSubmit route the site
+   already uses for new-order copies (no new account, no key, no
+   password). Subject: "Humble Home delivery reminder — Order
+   HH-xxxx due <deadline>", with ALL the order details in a table.
+   **Due day only:** the email goes out on the reminder due day
+   (deadline − 2 days = sale + 5 days) and NEVER on the deadline day
+   itself. If the due-day send fails, the next day's run retries it
+   (the day after the due day only — never on/after the deadline).
+   The website number +971 55 485 0711 is NOT a sender: it stays on
+   normal WhatsApp for leads, so email is the route instead.
+4. **WhatsApp Cloud API** — the sender is a serverless function, not
    a link. It sends a **template message** to +971 55 485 0711,
    because the reminder goes out days after any chat with that number
    — outside Meta's 24-hour customer-service window, only template
-   messages are allowed.
+   messages are allowed. **Email and WhatsApp are independent:** if
+   WhatsApp is not configured, the email still sends (and vice
+   versa). Each channel is marked sent only after that channel
+   actually succeeded, so a failed channel is retried without
+   re-sending the one that worked.
+
+## Email activation — one click, once
+
+FormSubmit sends mail to an address only after that address has been
+activated once: the first submission to a new address does not
+deliver the message — FormSubmit emails that address an "Activate
+Form" link instead, and holds the submission for 30 days until it is
+clicked. `enquiry@humblehomefurniture.com` already gets FormSubmit
+copies from the site, so it should already be activated. **Check
+`humblehome2025@gmail.com` (inbox + spam) for the activation email
+after the first reminder run, and click "Activate Form" once.**
+Until then, that address's sends fail in the cron log, are NOT
+marked sent, and are retried the next day — the other address is
+unaffected. A send that fails this way is a FormSubmit activation
+issue, not a bug in the app.
 
 ## Step 1 — Firebase project (free, Spark plan)
 
@@ -50,7 +81,11 @@ GTI's project.
    app on a phone** — it leaves the phone app. Use a separate Humble
    Home number if the team number must stay on a phone. (The
    reminders go TO +971 55 485 0711; the sender number is a different
-   choice.)
+   choice.) **Do NOT use the website number +971 55 485 0711 as the
+   sender** (confirmed by Sameer, 2026-12-04): it is the public lead
+   number, everyone knows it, and it stays on normal WhatsApp for
+   leads only. Email is the route instead — WhatsApp sending is
+   optional, email works without it.
 2. Meta for Developers (`developers.facebook.com`): create an app,
    type Other > Business, add the **WhatsApp** product, open
    WhatsApp > API Setup, **Add phone number**, verify it by SMS/call.
@@ -103,16 +138,24 @@ repo, never in chat.**
 | `CRON_SECRET` | Any long random string you make up — the cron and the test endpoint check it |
 | `WHATSAPP_TEMPLATE_NAME` | Optional — default `humble_home_delivery_reminder` |
 | `WHATSAPP_TEMPLATE_LANGUAGE` | Optional — default `en` |
+| `REMINDER_EMAILS` | Optional — comma-separated recipients for the automatic reminder email. Default: `enquiry@humblehomefurniture.com,humblehome2025@gmail.com` (confirmed by Sameer, 2026-12-04). Email needs no other setup — FormSubmit, no key. |
 
 Then **redeploy** the project (Deployments > … > Redeploy) so the
 functions pick the vars up.
+
+**Email-only setup:** if WhatsApp is never set up, the cron still
+works — email alone is enough. Only `FIREBASE_SERVICE_ACCOUNT_JSON`
+and `CRON_SECRET` are required for the automatic email to run.
 
 ## Step 4 — check it
 
 1. Open the live site, then `GET /api/config` — it should say
    `cloudConfigured: true, whatsappConfigured: true,
-   autoReminders: true`. (Before setup it says false for all three
-   and the app works on localStorage.)
+   autoReminders: true` (or, email-only: `whatsappConfigured: false`
+   but `emailConfigured: true, autoEmailReminders: true`,
+   `reminderEmails: ["enquiry@humblehomefurniture.com",
+   "humblehome2025@gmail.com"]`). (Before setup it says false for
+   all three and the app works on localStorage.)
 2. Dry run (no message sent, no secret needed for the listing):
    `GET /api/cron/reminders?dryRun=1` — lists the orders due today.
 3. Send one real test (needs the secret):
@@ -126,17 +169,31 @@ functions pick the vars up.
    not already sent). To make a test order due, use a sale date 5+
    days ago — e.g. Naveed, Invoice 1244, sale 21/11/2026, deadline
    28/11/2026, reminder due 26/11/2026.
-4. Check +971 55 485 0711 received the template message, and that
-   the staff page shows that order as "Sent (sent automatically by
-   WhatsApp)". A second run must NOT send it again.
+4. Check both inboxes received the reminder email, and that
+   +971 55 485 0711 received the template message (if WhatsApp is
+   set up), and that the staff page shows that order as "Sent".
+   A second run must NOT send it again.
 
 ## Honest limits
 
 - Automatic sending works **only** when (a) the Firestore service
-  account is in Vercel env vars, (b) the WhatsApp credentials are
-  in Vercel env vars, (c) the template is **approved by Meta**, and
-  (d) the sender number is registered on the Cloud API. Until then
-  the queue on the staff page stays the fallback (one tap to send).
+  account is in Vercel env vars, and (b) for email, nothing else is
+  needed except the one-time FormSubmit activation click for any
+  address that has never had a FormSubmit form (see above); for
+  WhatsApp, (c) the WhatsApp credentials are in Vercel env vars,
+  (d) the template is **approved by Meta**, and (e) the sender number
+  is registered on the Cloud API. Until then the queue on the staff
+  page stays the fallback (one tap to send).
+- **No real test email has been sent yet** (2026-12-04): the email
+  path is covered by unit tests with a stubbed fetch, and the live
+  dry run only lists due orders. Send one real test only with
+  Sameer's explicit go-ahead, to a due order.
+- The email is due-day only: it never goes out on the deadline day
+  itself. If the due-day send fails, only the next day is a retry.
+- If one email address succeeds and the other fails, the order is
+  NOT marked sent, so the next run retries both — the address that
+  already got it may receive a duplicate. Both addresses are on the
+  same FormSubmit activation state in practice, so this is rare.
 - **Vercel Cron on the Hobby (free) plan:** Vercel allows a daily
   cron on Hobby, but if the plan ever blocks it, use an outside
   scheduler instead — e.g. cron-job.org calling

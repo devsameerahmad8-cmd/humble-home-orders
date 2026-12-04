@@ -58,18 +58,26 @@ so it runs anywhere a static site runs.
    date it is "DUE" with the full ready-to-send text and the one
    `wa.me` link to +971 55 485 0711; after staff tap "Reminder sent"
    it is "Sent" and the link is gone.
-5. **Automatic sending (built 2026-12-03, needs setup — see
-   `SETUP-AUTOMATIC-REMINDERS.md`):** orders are shared in Firestore
-   (via `/api/orders` — the browser never holds Firebase keys), and a
-   Vercel Cron job (`GET /api/cron/reminders`, daily 04:00 UTC =
-   09:00 PKT) sends each due reminder by itself via the WhatsApp
-   Cloud API as an approved template message
-   (`humble_home_delivery_reminder`) to +971 55 485 0711, then marks
-   it Sent so it is never sent twice. No tap, no click by staff.
-   Env vars needed in Vercel: `FIREBASE_SERVICE_ACCOUNT_JSON`,
-   `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`,
-   `WHATSAPP_ACCESS_TOKEN` (permanent token from a Meta system user),
-   `CRON_SECRET`. No token or secret is in this repo.
+5. **Automatic sending (built 2026-12-03, email added 2026-12-04,
+   needs setup — see `SETUP-AUTOMATIC-REMINDERS.md`):** orders are
+   shared in Firestore (via `/api/orders` — the browser never holds
+   Firebase keys), and a Vercel Cron job (`GET /api/cron/reminders`,
+   daily 04:00 UTC = 09:00 PKT) sends each due reminder by itself:
+   **by email to BOTH `enquiry@humblehomefurniture.com` and
+   `humblehome2025@gmail.com`** (FormSubmit, no key — due day only,
+   deadline − 2 days, never on the deadline day itself), and, if
+   WhatsApp is set up, as an approved template message
+   (`humble_home_delivery_reminder`) to +971 55 485 0711. The
+   website number is NOT a sender — it stays on normal WhatsApp
+   for leads; email is the route. Each channel is marked sent only
+   after that channel actually succeeded, so a failed channel is
+   retried without re-sending the one that worked. No tap, no click
+   by staff. Env vars needed in Vercel: `FIREBASE_SERVICE_ACCOUNT_JSON`,
+   `CRON_SECRET` (required for email); `WHATSAPP_PHONE_NUMBER_ID`,
+   `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_ACCESS_TOKEN`
+   (permanent token from a Meta system user) only if WhatsApp is
+   wanted too; optional `REMINDER_EMAILS` (defaults to both team
+   addresses). No token or secret is in this repo.
 
 ## Run it
 
@@ -95,16 +103,22 @@ npm test   # reminder / due-date / template tests (api/_lib/*)
   tap the link, then Attach in WhatsApp and pick the same photo, then Send.
 - **Automatic sending works only after the setup in
   `SETUP-AUTOMATIC-REMINDERS.md` is done** (Firestore service account
-  + WhatsApp Cloud API credentials in Vercel env vars + the template
-  approved by Meta + the sender number registered on the Cloud API).
-  Until then the 2-day reminder is **scheduled in a queue, not sent
-  by itself** — on the due day the queue shows the full ready-to-send
-  text and one `wa.me` link; staff still tap Send in WhatsApp.
-  Uploading a receipt sends nothing to +971 55 485 0711 — the only
-  message to that number is the reminder, on its due day, with all the
-  order information in it. Nothing was bought or signed up for — the
-  code is built, the Meta/Firebase setup is still needed before it
-  can send by itself.
+  + `CRON_SECRET` in Vercel env vars — that alone is enough for the
+  automatic email; WhatsApp Cloud API credentials + the template
+  approved by Meta + the sender number registered on the Cloud API
+  are only needed if WhatsApp sending is wanted too). Until then the
+  2-day reminder is **scheduled in a queue, not sent by itself** — on
+  the due day the queue shows the full ready-to-send text and one
+  `wa.me` link; staff still tap Send in WhatsApp. Uploading a receipt
+  sends nothing to +971 55 485 0711 — the only message to that number
+  is the reminder, on its due day, with all the order information in
+  it. Nothing was bought or signed up for — the code is built, the
+  Firebase setup is still needed before it can send by itself.
+  **Email activation:** the first FormSubmit send to an address that
+  has never had a FormSubmit form only triggers an "Activate Form"
+  email to that inbox — click it once (check spam too), or that
+  address's reminders will keep failing and retrying. No real test
+  email has been sent yet — send one only with Sameer's go-ahead.
 - Orders and receipt photos live in **this browser's localStorage only
   until the shared store is set up** (step 1 of the setup guide).
   An order placed on a customer's phone does NOT appear on the team's

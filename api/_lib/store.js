@@ -82,6 +82,12 @@ const ORDER_FIELDS = [
   'notes', 'saleDate', 'writtenDeadline', 'deadline', 'deadlineSource',
   'receiptPhotoName', 'receiptDetails', 'ocrReviewed',
   'reminderSentAt', 'reminderSentVia', 'reminderMessageId',
+  // Per-channel sent flags, so email and WhatsApp are independent:
+  // one channel failing (or not configured) must not block or
+  // falsely complete the other. reminderSentAt is only set once
+  // every channel that was due has actually sent.
+  'reminderEmailSentAt', 'reminderEmailSentVia',
+  'reminderWhatsappSentAt', 'reminderWhatsappSentVia',
 ];
 
 function cleanOrder(raw) {
@@ -148,4 +154,31 @@ async function markReminderSent(id, info) {
   return patch;
 }
 
-module.exports = { storeConfigured, storeError, listOrders, saveOrder, saveOrders, getOrder, markReminderSent, cleanOrder };
+/** Mark just the EMAIL channel sent (after ALL recipients succeeded). */
+async function markReminderEmailSent(id, info) {
+  const firestore = getDb();
+  if (!firestore) { throw new Error('Firestore is not configured'); }
+  const patch = {
+    reminderEmailSentAt: info.sentAt || new Date().toISOString(),
+    reminderEmailSentVia: info.via || 'email-auto',
+    updatedAt: new Date().toISOString(),
+  };
+  await firestore.collection('orders').doc(String(id)).set(patch, { merge: true });
+  return patch;
+}
+
+/** Mark just the WHATSAPP channel sent (after the template send succeeded). */
+async function markReminderWhatsappSent(id, info) {
+  const firestore = getDb();
+  if (!firestore) { throw new Error('Firestore is not configured'); }
+  const patch = {
+    reminderWhatsappSentAt: info.sentAt || new Date().toISOString(),
+    reminderWhatsappSentVia: info.via || 'whatsapp-cloud-api-auto',
+    updatedAt: new Date().toISOString(),
+  };
+  if (info.messageId) { patch.reminderMessageId = info.messageId; }
+  await firestore.collection('orders').doc(String(id)).set(patch, { merge: true });
+  return patch;
+}
+
+module.exports = { storeConfigured, storeError, listOrders, saveOrder, saveOrders, getOrder, markReminderSent, markReminderEmailSent, markReminderWhatsappSent, cleanOrder };

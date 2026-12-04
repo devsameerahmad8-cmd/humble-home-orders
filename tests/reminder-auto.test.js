@@ -119,3 +119,103 @@ test('todayInPakistan is a YYYY-MM-DD date in PKT', () => {
   const lateUtc = R.todayInPakistan(new Date('2026-12-02T20:00:00Z')); // 01:00 PKT next day
   assert.equal(lateUtc, '2026-12-03');
 });
+
+// --- Automatic EMAIL reminders (added 2026-12-04) ---
+const E = require('../api/_lib/email');
+
+test('email recipients default to BOTH team addresses, env can override', () => {
+  delete process.env.REMINDER_EMAILS;
+  assert.deepEqual(E.reminderEmails(), [
+    'enquiry@humblehomefurniture.com', 'humblehome2025@gmail.com',
+  ]);
+  assert.equal(E.emailConfigured(), true);
+  process.env.REMINDER_EMAILS = 'enquiry@humblehomefurniture.com, enquiry@humblehomefurniture.com, bad-address';
+  assert.deepEqual(E.reminderEmails(), ['enquiry@humblehomefurniture.com']); // deduped, invalid dropped
+  process.env.REMINDER_EMAILS = '';
+  assert.deepEqual(E.reminderEmails(), []);
+  assert.equal(E.emailConfigured(), false);
+  delete process.env.REMINDER_EMAILS;
+});
+
+test('email subject and fields carry ALL the order details', () => {
+  const o = order({ receiptDetails: { invoiceNo: '1244', colour: 'Beige', fabric: 'Velvet', total: 5250, advance: 3600, balance: 1650 } });
+  assert.equal(E.reminderEmailSubject(o), 'Humble Home delivery reminder — Order HH-1001 due 2026-11-28');
+  const fields = E.reminderEmailFields(o);
+  const joined = Object.values(fields).join('\n');
+  for (const needle of ['HH-1001', '1244', '2026-11-21', '2026-11-28', 'Naveed', '050-4473027', 'Sofa Bed 200', 'Beige', 'Velvet', 'furniture', 'International City', '5250', '3600', '1650']) {
+    assert.ok(joined.includes(needle), 'email fields must contain ' + needle);
+  }
+});
+
+test('email window: due day only, never on the deadline day itself', () => {
+  // HH-1001: deadline 2026-11-28, due day 2026-11-26
+  assert.equal(R.isEmailDue(order(), '2026-11-25'), false); // day before
+  assert.equal(R.isEmailDue(order(), '2026-11-26'), true); // due day
+  assert.equal(R.isEmailDue(order(), '2026-11-27'), true); // retry day only
+  assert.equal(R.isEmailDue(order(), '2026-11-28'), false); // deadline day: never
+  assert.equal(R.isEmailDue(order(), '2026-11-29'), false); // after deadline: never
+});
+
+test('cron channels are independent: email pending on due day even with WhatsApp unconfigured', () => {
+  const o = order();
+  assert.deepEqual(R.reminderChannelsPending(o, { whatsappConfigured: false }, '2026-11-26'), ['email']);
+  assert.deepEqual(R.reminderChannelsPending(o, { whatsappConfigured: true }, '2026-11-26'), ['email', 'whatsapp']);
+  // email already sent, WhatsApp still pending
+  assert.deepEqual(R.reminderChannelsPending(
+    order({ reminderEmailSentAt: '2026-11-26T09:00:00.000Z' }),
+    { whatsappConfigured: true }, '2026-11-26'), ['whatsapp']);
+  // both sent: nothing pending, and cron drops the order
+  const both = order({ reminderEmailSentAt: '2026-11-26T09:00:00.000Z', reminderWhatsappSentAt: '2026-11-26T09:01:00.000Z' });
+  assert.deepEqual(R.reminderChannelsPending(both, { whatsappConfigured: true }, '2026-11-26'), []);
+  assert.deepEqual(R.cronDueReminders([o, both], '2026-11-26', { whatsappConfigured: true }).map((x) => x.id), ['HH-1001']);
+  // on the deadline day the email channel is closed, so with WhatsApp
+  // unconfigured there is nothing for the cron to do
+  assert.deepEqual(R.cronDueReminders([o], '2026-11-28', { whatsappConfigured: false }), []);
+});
+
+function stubFetch(calls, reply) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url, opts });
+    return { ok: reply.ok, status: reply.status || 200, json: async () => reply.body };
+  };
+  return () => { globalThis.fetch = realFetch; };
+}
+
+test('sendReminderEmails POSTs once per recipient to FormSubmit ajax, with the right subject', async () => {
+  delete process.env.REMINDER_EMAILS;
+  const calls = [];
+  const restore = stubFetch(calls, { ok: true, body: { success: 'true', message: 'OK' } });
+  try {
+    const result = await E.sendReminderEmails(order());
+    assert.deepEqual(result.recipients, ['enquiry@humblehomefurniture.com', 'humblehome2025@gmail.com']);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, 'https://formsubmit.co/ajax/enquiry%40humblehomefurniture.com');
+    assert.equal(calls[1].url, 'https://formsubmit.co/ajax/humblehome2025%40gmail.com');
+    const body = JSON.parse(calls[0].opts.body);
+    assert.equal(body._subject, 'Humble Home delivery reminder — Order HH-1001 due 2026-11-28');
+    assert.equal(body._template, 'table');
+    assert.equal(body._captcha, 'false');
+    assert.equal(body.Order, 'HH-1001');
+    assert.equal(body['Delivery deadline'], '2026-11-28');
+    assert.ok(calls[0].opts.headers.Referer, 'a Referer must be sent or FormSubmit refuses the request');
+  } finally { restore(); }
+});
+
+test('a FormSubmit success of "false" (string) is a FAILURE, not a send', async () => {
+  const calls = [];
+  // "false" is a non-empty string, so a truthy check would wrongly pass it.
+  const restore = stubFetch(calls, { ok: true, body: { success: 'false', message: "This form needs Activation. We've sent you an email containing an 'Activate Form' link." } });
+  try {
+    await assert.rejects(() => E.sendReminderEmails(order()), /needs Activation/);
+    assert.equal(calls.length, 2, 'both recipients are attempted, both fail, and nothing is marked sent');
+  } finally { restore(); }
+});
+
+test('a failed email is not treated as sent (network / HTTP error throws)', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: false, status: 500, json: async () => ({}) });
+  try {
+    await assert.rejects(() => E.sendReminderEmails(order()), /HTTP 500/);
+  } finally { globalThis.fetch = realFetch; }
+});
