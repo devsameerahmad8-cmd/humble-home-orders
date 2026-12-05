@@ -17,12 +17,12 @@
  * never switch to a paid model.
  *
  * Free-tier limits to watch (Google publishes them per account at
- * aistudio.google.com — the published figures for Gemini 2.5 Flash
- * vary by account, roughly 250–1,500 requests/day and 10–15/min,
- * resetting at midnight Pacific). Humble Home reads a few receipts
- * a day, so it is far under any published cap — but the cap can
- * change, and a 429 is handled as "quota hit, use Tesseract", not
- * as an error to retry forever.
+ * aistudio.google.com — the published figures for Flash models
+ * vary by account, e.g. roughly 20 requests/day for Flash and
+ * 500/day for Flash-Lite, resetting at midnight Pacific). Humble
+ * Home reads a few receipts a day, so it is far under any
+ * published cap — but the cap can change, and a 429 is handled as
+ * "quota hit, use Tesseract", not as an error to retry forever.
  *
  * Privacy note: on the free tier Google may use prompts to improve
  * its products (Google's own terms). Receipts carry customer names
@@ -33,9 +33,15 @@
  * Env vars (Vercel > Settings > Environment Variables, Production
  * + Preview, never in the repo, never in chat):
  *   GEMINI_API_KEY — free key from Google AI Studio.
- *   GEMINI_MODEL   — optional, Flash only. Default gemini-2.5-flash.
- *     Allowed: gemini-2.5-flash, gemini-2.5-flash-lite,
- *     gemini-2.0-flash, gemini-3-flash, gemini-3-flash-lite.
+ *   GEMINI_MODEL   — optional, Flash only. Default gemini-3.8-flash.
+ *     Allowed: gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash,
+ *     gemini-3.5-flash-lite, gemini-3.1-flash-lite.
+ *     NOTE (2026-12-06): gemini-2.5-flash was retired 1 Dec 2026 —
+ *     new projects get HTTP 404 "no longer available to new users"
+ *     for it, which is exactly the failure seen live. Google names
+ *     gemini-3.8-flash / gemini-3.5-flash-lite as the replacements.
+ *     There is NO model called gemini-3-flash (only the preview
+ *     gemini-3-flash-preview) — do not use that name.
  *     Anything with "pro" or "ultra" in it is refused.
  *
  * The model is asked for JSON only, one object, with the fields
@@ -47,13 +53,13 @@
  */
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.8-flash';
 const FREE_FLASH_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
-  'gemini-3-flash',
-  'gemini-3-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
 ];
 
 function geminiModel() {

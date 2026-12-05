@@ -105,7 +105,7 @@ module.exports = async function handler(req, res) {
           results.push({ id: file.id, name: file.name, status: 'quota-hit', error: 'Free-tier quota hit — falls back to Tesseract, never to a paid model.' });
         } else {
           await saveDriveReceipt({ fileId: file.id, fileName: file.name, status: 'failed', processedAt: new Date().toISOString(), error: String(e && e.message ? e.message : e).slice(0, 300) });
-          results.push({ id: file.id, name: file.name, status: 'failed', error: String(e && e.message ? e.message : e) });
+          results.push({ id: file.id, name: file.name, status: 'failed', error: String(e && e.message ? e.message : e), detail: e && e.detail ? e.detail : undefined });
         }
       }
     }

@@ -57,7 +57,7 @@ the repo, never in chat.**
 | Env var | Value |
 |---|---|
 | `GEMINI_API_KEY` | The free key from step 1 |
-| `GEMINI_MODEL` | Optional — leave unset for the default `gemini-2.5-flash`. Only a Flash model is ever allowed; a Pro/Ultra name is refused by the code |
+| `GEMINI_MODEL` | Optional — leave unset for the default `gemini-3.8-flash`. Only a Flash model is ever allowed; a Pro/Ultra name is refused by the code. NOTE: `gemini-2.5-flash` was retired 1 Dec 2026 and returns HTTP 404 for new projects — do not set it. There is no model called `gemini-3-flash`. |
 | `DRIVE_RECEIPTS_FOLDER_ID` | The folder ID from step 2.3 |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | Already set (from the 2026-12-04 setup) — the Drive job reuses it, no new key |
 | `CRON_SECRET` | Already set — the Drive cron uses the same secret as the reminders cron |
@@ -84,9 +84,9 @@ functions pick the vars up.
 
 - Gemini Flash free tier: **no card, no expiry**, but it is
   rate-limited per day and per minute, and Google can change
-  the limits. Published figures for Gemini 2.5 Flash vary by
-  account (roughly 250–1,500 requests/day, 10–15/minute,
-  resetting at midnight Pacific). Check your own numbers at
+  the limits. Published figures for Flash models vary by
+  account (roughly 20 requests/day for Flash, 500/day for
+  Flash-Lite, resetting at midnight Pacific). Check your own numbers at
   aistudio.google.com — do not trust a single figure from a blog.
 - Humble Home reads a few receipts a day, so it is far under
   any published cap. If the cap is ever hit, the app answers

@@ -143,9 +143,9 @@ test('paid models are refused, free Flash models are allowed, no key means not c
   const prevKey = process.env.GEMINI_API_KEY;
   try {
     delete process.env.GEMINI_MODEL;
-    assert.equal(geminiModel(), 'gemini-2.5-flash');
-    process.env.GEMINI_MODEL = 'gemini-2.5-flash-lite';
-    assert.equal(geminiModel(), 'gemini-2.5-flash-lite');
+    assert.equal(geminiModel(), 'gemini-3.8-flash');
+    process.env.GEMINI_MODEL = 'gemini-3.5-flash-lite';
+    assert.equal(geminiModel(), 'gemini-3.5-flash-lite');
     process.env.GEMINI_MODEL = 'gemini-3-pro';
     assert.throws(() => geminiModel(), /Paid Gemini model refused/);
     process.env.GEMINI_MODEL = 'gemini-2.5-pro';
@@ -159,6 +159,24 @@ test('paid models are refused, free Flash models are allowed, no key means not c
   } finally {
     if (prevModel === undefined) { delete process.env.GEMINI_MODEL; } else { process.env.GEMINI_MODEL = prevModel; }
     if (prevKey === undefined) { delete process.env.GEMINI_API_KEY; } else { process.env.GEMINI_API_KEY = prevKey; }
+  }
+});
+
+test('retired 2.5 models and the non-existent gemini-3-flash are refused', () => {
+  const prevModel = process.env.GEMINI_MODEL;
+  try {
+    // gemini-2.5-flash was retired 1 Dec 2026 — new projects get HTTP 404 for it.
+    process.env.GEMINI_MODEL = 'gemini-2.5-flash';
+    assert.throws(() => geminiModel(), /free Flash model only/);
+    process.env.GEMINI_MODEL = 'gemini-2.5-flash-lite';
+    assert.throws(() => geminiModel(), /free Flash model only/);
+    // There is no model called gemini-3-flash (only gemini-3-flash-preview).
+    process.env.GEMINI_MODEL = 'gemini-3-flash';
+    assert.throws(() => geminiModel(), /free Flash model only/);
+    process.env.GEMINI_MODEL = 'gemini-3.8-flash';
+    assert.equal(geminiModel(), 'gemini-3.8-flash');
+  } finally {
+    if (prevModel === undefined) { delete process.env.GEMINI_MODEL; } else { process.env.GEMINI_MODEL = prevModel; }
   }
 });
 
@@ -185,7 +203,7 @@ test('readReceiptWithGemini: stubbed Gemini reply parses, no key fails as not-co
     });
     const out = await readReceiptWithGemini({ imageBase64: 'aGVsbG8=', mimeType: 'image/jpeg', fetchImpl: okFetch });
     assert.equal(out.source, 'gemini-flash');
-    assert.equal(out.model, 'gemini-2.5-flash');
+    assert.equal(out.model, 'gemini-3.8-flash');
     assert.equal(out.parsed.invoiceNo.value, '1244');
     assert.equal(out.parsed.deadline, '2026-11-28');
 

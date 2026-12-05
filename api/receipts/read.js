@@ -67,10 +67,14 @@ module.exports = async function handler(req, res) {
     });
   } catch (e) {
     const quota = isQuotaError(e);
+    // Surface Gemini's own error detail (first ~500 chars, captured
+    // in e.detail by readReceiptWithGemini) so a failure tells us
+    // the real reason — never the API key, never any secret.
     return res.status(quota && e.status === 429 ? 429 : 503).json({
       configured: true, source: 'gemini-flash', fallback: 'tesseract',
       quotaHit: quota,
       error: String(e && e.message ? e.message : e),
+      detail: e && e.detail ? e.detail : undefined,
     });
   }
 };
