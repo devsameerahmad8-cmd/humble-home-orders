@@ -100,7 +100,7 @@
     <div class="order-card upload-card" id="new-receipt-card">
       <h3>1 — Upload the receipt photo</h3>
       <ol class="upload-steps">
-        <li><strong>Upload the photo</strong> — tap the big button below.</li>
+        <li><strong>Upload the photo</strong> — tap the big button below, or “Take photo with camera” on a phone.</li>
         <li><strong>Check what was read</strong> — fix anything wrong.</li>
         <li><strong>Tap “Check done”</strong> — the order is created. Deadline = sale date + 7 days.</li>
       </ol>
@@ -110,6 +110,11 @@
         <span class="upload-drop-sub">Take a photo or choose one from the gallery · max 2 MB · Nothing is sent anywhere until you check it</span>
       </label>
       <input type="file" id="new-receipt-photo" class="visually-hidden" accept="image/*">
+      <div class="upload-actions">
+        <button type="button" class="btn-primary" id="new-receipt-camera-btn">Take photo with camera</button>
+        <button type="button" class="btn-outline" id="new-receipt-gallery-btn">Choose from gallery</button>
+      </div>
+      <input type="file" id="new-receipt-camera" class="visually-hidden" accept="image/*" capture="environment">
       <div id="new-receipt-preview-wrap" hidden>
         <p class="note"><strong>Your photo:</strong></p>
         <img id="new-receipt-preview" class="receipt-photo receipt-photo-large" alt="Receipt photo you uploaded">

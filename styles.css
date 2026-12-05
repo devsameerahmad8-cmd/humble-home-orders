@@ -304,6 +304,13 @@ strong, b { font-weight: 700; color: var(--color-primary); }
 }
 .upload-drop-title { display: block; margin-top: 8px; font-size: 19px; font-weight: 700; color: var(--color-primary); }
 .upload-drop-sub { display: block; margin-top: 6px; font-size: 13px; font-weight: 400; color: var(--color-text); }
+/* Phone camera capture: two big tap targets under the upload box.
+   "Take photo" opens the rear camera on a phone (capture="environment"
+   on its file input); "Choose from gallery" opens the normal picker.
+   Both feed the same read + review flow. On a desktop the camera
+   button just opens the file picker — same photo, same flow. */
+.upload-actions { display: flex; gap: 12px; margin: 0 0 16px; flex-wrap: wrap; }
+.upload-actions .btn-primary, .upload-actions .btn-outline { flex: 1 1 200px; margin-right: 0; }
 .receipt-photo-large { width: 100%; max-height: 480px; object-fit: contain; background: var(--color-white); }
 .upload-progress { margin: 12px 0; }
 .upload-progress-bar { height: 10px; background: #ece5d8; border-radius: var(--radius-pill); overflow: hidden; }

@@ -107,10 +107,15 @@ test('single staff upload: the per-order upload is gone — no second upload any
   assert.doesNotMatch(appJs, /upload-drop-small/);
   assert.doesNotMatch(appJs, /startOrderOcr/);
   assert.doesNotMatch(appJs, /ocrPanelForOrder/);
-  // exactly one file input in the whole app: the big staff upload at the top of #/orders
+  // exactly two file inputs, both in the ONE staff upload at the top of
+  // #/orders: the gallery picker and the phone camera capture input.
+  // Both feed the same read + review flow; there is still no second
+  // upload location and no per-order upload.
   const fileInputs = (indexHtml.match(/type="file"/g) || []).length;
-  assert.equal(fileInputs, 1);
+  assert.equal(fileInputs, 2);
   assert.match(indexHtml, /id="new-receipt-photo"/);
+  assert.match(indexHtml, /id="new-receipt-camera"/);
+  assert.match(indexHtml, /capture="environment"/);
   // the staff page says so, plainly
   assert.match(indexHtml, /only ONE receipt upload/);
 });

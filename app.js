@@ -2129,6 +2129,29 @@ function bindNewReceiptUpload() {
     handleFile(e.target.files && e.target.files[0]);
     e.target.value = '';
   });
+  /* Phone camera capture (Sameer 2026-12-06): a second file input with
+   * capture="environment" opens the phone's rear camera directly.
+   * It feeds the SAME handleFile as the gallery input, so the photo
+   * goes through the same Gemini-first read, Tesseract fallback,
+   * review panel, manual fields and sale + 7 deadline. No live
+   * camera preview, and no camera permission is
+   * requested until staff tap "Take photo with camera". On a desktop
+   * the capture attribute is ignored and it just opens the picker. */
+  var cameraInput = document.getElementById('new-receipt-camera');
+  if (cameraInput) {
+    cameraInput.addEventListener('change', function (e) {
+      handleFile(e.target.files && e.target.files[0]);
+      e.target.value = '';
+    });
+  }
+  var cameraBtn = document.getElementById('new-receipt-camera-btn');
+  if (cameraBtn && cameraInput) {
+    cameraBtn.addEventListener('click', function () { cameraInput.click(); });
+  }
+  var galleryBtn = document.getElementById('new-receipt-gallery-btn');
+  if (galleryBtn) {
+    galleryBtn.addEventListener('click', function () { input.click(); });
+  }
   var changeBtn = document.getElementById('new-receipt-change');
   if (changeBtn) {
     changeBtn.addEventListener('click', function () { input.click(); });
