@@ -173,3 +173,98 @@ test('review panel: receipt number is shown as the PAPER number, never mixed wit
   assert.ok(html.includes('NOT the app order no.'), 'panel must warn staff not to type the HH number here');
   assert.ok(html.includes('1244'), 'the read receipt number must show in the panel');
 });
+
+test('typed LPO 1234 parses fully (invoice, sale + written delivery dates, phone in name box, Model item, colour, fabric)', () => {
+  const TYPED_LPO = 'MSMA CURTAINS AND FURNITURE TRADING L.L.C\n' +
+    'Office: 0552669224 Ihtesham: 0567884275\n' +
+    'Date: 2/12/2026\nLPO\nOrder NO: 1234\n' +
+    'Customer Name: 0586996112\nDelivery Date: 7/12/2026\n' +
+    'Order Number 1234\nModel Sofa Bed.\nDimension/Size 230x180\n' +
+    'Color 5058-15\nFabric AL-nassage\n';
+  const p = app.parseReceiptText(TYPED_LPO);
+  assert.equal(val(p, 'invoiceNo'), '1234');
+  assert.equal(val(p, 'saleDate'), '2026-12-02');
+  assert.equal(val(p, 'deliveryDate'), '2026-12-07');
+  assert.equal(p.deadline, '2026-12-07');
+  assert.equal(p.deadlineSource, 'written');
+  assert.equal(val(p, 'customerName'), undefined);
+  assert.equal(val(p, 'customerPhone'), '+971 58 699 6112');
+  assert.equal(val(p, 'item'), 'Sofa Bed 230x180');
+  assert.equal(val(p, 'colour'), '5058-15');
+  assert.equal(val(p, 'fabric'), 'AL-nassage');
+});
+
+test('typed Inv 1197 parses fully (invoice, date, phone, Pillow Cover, amounts corroborated high)', () => {
+  const TYPED_1197 = 'DOOBIZ HOME FURNITURE TRADING -FZE\n' +
+    'NO. 1197 INVOICE\nDate: 27-1-2026\nCust.Name..........\n' +
+    'Cust.Mob: 058 8186713 Cust. TRN:\n' +
+    'S.No. Description Qty. Rate Amount\nPillow Cover 40/45 11032-12 04 Pcs\n' +
+    'TOTAL 250\nVAT 5% /\nTotal AED: 250\nAdvance70% 150 Balance30% 100\nSUB TOTAL /\n';
+  const p = app.parseReceiptText(TYPED_1197);
+  assert.equal(val(p, 'invoiceNo'), '1197');
+  assert.equal(val(p, 'saleDate'), '2026-01-27');
+  assert.equal(val(p, 'customerName'), undefined);
+  assert.equal(val(p, 'customerPhone'), '+971 58 818 6713');
+  assert.equal(val(p, 'item'), 'Pillow Cover');
+  assert.equal(val(p, 'total'), 250);
+  assert.equal(val(p, 'advance'), 150);
+  assert.equal(val(p, 'balance'), 100);
+  assert.equal(p.total.confidence, 'high');
+  assert.equal(p.advance.confidence, 'high');
+  assert.equal(p.balance.confidence, 'high');
+});
+
+test('amounts: corroborated amounts are high, a lone garbled amount is only check-this', () => {
+  const typed = app.parseReceiptText(TYPED_1244);
+  assert.equal(typed.total.confidence, 'high');
+  assert.equal(typed.advance.confidence, 'high');
+  assert.equal(typed.balance.confidence, 'high');
+  // the cleaned-pass fixture reads the total as 955 (true 5250) with
+  // nothing to corroborate it — it must never be shown as certain
+  const garbled = app.parseReceiptText(OCR_PASS2);
+  assert.equal(val(garbled, 'total'), 955);
+  assert.equal(garbled.total.confidence, 'low');
+});
+
+test('customer name: only the same line as the label, never the next line or reader garbage', () => {
+  const blank = app.parseReceiptText('Humble Home\nNO. 1197\nDate: 27-1-2026\nCust.Name..........\nCust.Mob: 058 8186713\nTOTAL 250\nTotal AED: 250\n');
+  assert.equal(val(blank, 'customerName'), undefined);
+  const nextLine = app.parseReceiptText('Humble Home\nNO. 1244\nCust.Name\nDate: 21/11/26\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(nextLine, 'customerName'), undefined);
+  const garbage = app.parseReceiptText('Humble Home\nNO. 1197\nbe Cust.Name. pUntituccer\nCust.Mob: 058 8186713\nTOTAL 250\nTotal AED: 250\n');
+  assert.equal(val(garbage, 'customerName'), undefined);
+  const good = app.parseReceiptText('Humble Home\nNO. 1244\nCust.Name NAVEED\nCust.Mob: 050-447 3027\nTOTAL 5000\nTotal AED: 5250\n');
+  assert.equal(val(good, 'customerName'), 'NAVEED');
+});
+
+test('LPO Model row: garbled model still counts as Sofa Bed; a wrapped model value never becomes a bare Bed', () => {
+  const model = app.parseReceiptText('MSMA\nOrder NO: 1234\nModel: Suda Bed.\nDimension/Size 230x180\nTOTAL 100\n');
+  assert.equal(val(model, 'item'), 'Sofa Bed 230x180');
+  const wrapped = app.parseReceiptText('MSMA\nOrder NO: 1234\nModel\n| Ss Ra Bed,\nBed\nDimension/Size 230x180\nTOTAL 100\n');
+  assert.notEqual(val(wrapped, 'item'), 'Sofa Bed');
+  assert.equal(wrapped.item.confidence, 'low');
+});
+
+test('three-pass merge (PSM 6 raw + PSM 6 cleaned + PSM 11 sparse): invoice and item survive, wrong total stays check-this', () => {
+  const OCR_PASS3 = "—_\n\nalo\n\nS33\n\ne Home\n\n‘urniture\n\nep revealr eT\n\neee\n\nub\n\nIntesham 067884275\n\nAnd Curtains Tra\n\nding - FZCO\n\nWali\n\n0527250955\n\nShop 0552669224\n\nRN NO:105104322000003\n\nRashmi 05051: 84731\n\narya Oygi!\n\nBilal\n\n0522307573\n\nTAX INVOICE\n\nCare\n\n0. 1244\n\nDat\n\n2A}\n\nCust.Name\n\nNAV ERD!\n\neee\n\nCust. TRN:\n\nCust.Mob\n\no§e.-4AZ. Bhi\n\nRate\n\npall\n\nAmount\n\naad}\n\noat\n\nult!\n\nQty.\n\nhs.\n\nFlis\n\nths\n\nFlis}\n\nDescription\n\nee\n\n=\n\nsen sipau|eoveneeerceuetmmeateen==\"°\" Se\n\nsacdbaacnnaussdsesene “uaeauammeenems=\n\nEA\n\n=\n\n_- $090\n\nhones\n\n“+t\n\nSoft BED\n\nee oe\n\ncee ec ae\n\ncoanocdhsaacemmeanemeoset=*7\n\noS et eee ea\n\nmee: dececaesseeearbaeanso==atoo\n\neeeceeebeneee=\n\nDe eee eater scpes= ==“\n\nseg oreereceenteecee Gamer mner manent\n\neeeecaeeac=-aaatenae\n\nDo eeeeecncsceenspe gps scnereesfconn ae\n\nBeeieeeeeneen ===\"\n\noe eee ee eee\n\neen be cele Pee\n\naoe. eeeeny\n\nee\n\nwccsaecbensnneeeee™\n\note\n\n=\n\nCEE\n\neeneesaeen'\n\neee Sueno\n\neee:\n\nes\n\noc SECS\n\nTOTAL\n\nSox)\n\n|!\n\nDelivery\n\nVAT 5%\n\nNS)\n\nFix\n\nTotal AED:\n\nS725 6\n\n5\n\nSUB TOTA!\n\nBalance30% IG £9\n\nS 240\n\nAdvance70%\n\n360\n\nlily gp UN opm aon ya a\n\n‘ORDER POLICY HUMBLE HOME FURNITURE & CURTAIN:\n\nIS TRADING F200\n\nAaland fs abl 0 es\n\n* ORDERS CAN BE CANCI\n\nELLE WITHIN 48 HOURS.\n\nYaya A yt bl a Regen adda\n\n+ CUSTOMIZED ITEMS ARE NON-REFUNDABLE.\n\nAyayied Jste gl aol by! poh\n\n* MANUFACTURING ISSI\n\nES WILL BE FIXED BY OUR TEAM.\n\n8d Aga ale lS ldplidps tale\n\nLE IS A NATURAL MATERIAL; SLI\n\nIGHT VARIATIONS ARE NORMAL. gab alta oll apes\n\nappl ay lll gna\n\nMARBLE DISCLAIMER\n\nNO WARRANTY APP]\n\n[ES AFYER INSTALLATION.\n\nSignature ~\n\nMYOKS Pees\n\nRecelver's SI97\n\nAs teal\n\nos\n";
+  const merged = app.mergeParsedReceipts(
+    app.mergeParsedReceipts(app.parseReceiptText(OCR_PASS1), app.parseReceiptText(OCR_PASS2)),
+    app.parseReceiptText(OCR_PASS3));
+  assert.equal(val(merged, 'invoiceNo'), '1244');
+  assert.equal(val(merged, 'item'), 'Sofa Bed');
+  assert.notEqual(merged.total.confidence, 'high');
+});
+
+test('review panel: says plainly when almost nothing could be read', () => {
+  const empty = app.ocrReviewHTML(app.parseReceiptText(''), true, '');
+  assert.ok(empty.includes('Only 0 of the main details could be read from this photo'));
+  const full = app.ocrReviewHTML(app.parseReceiptText(TYPED_1244), true, '');
+  assert.ok(!full.includes('Only 0 of the main details could be read'));
+});
+
+test('sparse text: a two-word item scattered across lines still matches, but only as check-this', () => {
+  const sparse = 'MSMA\nOrder NO: 1234\nCustomer Name: 0586996112\nSofa\nChaise Lounge\nDining Table\nWardrobe\nCurtains\nModel\nSs Ra Bed,\nBed\nDimension/Size 230x180\nTOTAL 100\n';
+  const p = app.parseReceiptText(sparse);
+  assert.equal(val(p, 'item'), 'Sofa Bed');
+  assert.equal(p.item.confidence, 'low');
+});

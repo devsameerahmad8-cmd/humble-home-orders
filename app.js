@@ -391,9 +391,33 @@ function bindDatePicker() {
  * the team to write clearly on the receipts so the auto-read works
  * better — even then, every value must be checked before sending.
  *
- * Tuned 2026-12-04 for the Humble Home Tax Invoice layout (Inv 1244,
- * tested against the real Tesseract read of that photo — see
- * tests/receipt-ocr.test.js). What the tuning does, and does NOT do:
+ * Tuned 2026-12-04/05 for the Humble Home Tax Invoice layout (Inv 1244),
+ * the MSMA LPO (Order 1234) and the Doobiz invoice (Inv 1197), tested
+ * against real Tesseract 5.3.4 reads of all three photos — see
+ * tests/receipt-ocr.test.js. What the tuning does, and does NOT do:
+ * - THREE passes run and merge field by field: the photo as taken
+ *   (PSM 6), the cleaned photo (2x upscale, grey, contrast — PSM 6),
+ *   and the photo as taken again with PSM 11 (sparse text). The PSM 11
+ *   pass is what finds the item when PSM 6 misses it, and the invoice
+ *   number on Inv 1197. Preprocessing variants (thresholding, 3x
+ *   upscale, region crops, digit whitelists) were all measured on the
+ *   real photos and did NOT help — the handwriting itself is the
+ *   limit, not the cleaning.
+ * - Amounts are "high" confidence ONLY when they corroborate each
+ *   other (total = advance + balance, or total = line total + VAT).
+ *   A lone garbled read used to be marked "high" — Inv 1197's
+ *   advance came back as 1150 instead of 150, Inv 1244's total as
+ *   255 / 595 instead of 5250. An uncorroborated amount is now
+ *   always "check this", so staff never trust a wrong number.
+ * - The customer name is read ONLY from the same line as the
+ *   "Cust.Name" label: the old regex ran onto the next line, so a
+ *   blank name box came back as "Date" (Inv 1197) or "Lx custmob".
+ *   A value that is itself a form label is rejected the same way.
+ * - On the LPO the item comes from the "Model" row first ("Suda
+ *   Bed" still counts as Sofa Bed), because the right-hand checklist
+ *   also lists Sofa / Bed as labels and a bare "Bed" from there must
+ *   never become the item. Colour / fabric reject label words too
+ *   ("Leg" from the Leg Height row is not a fabric).
  * - Tesseract runs with page-segmentation mode 6 (one uniform text
  *   block — this form reads better that way than the default mode 3)
  *   and the photo is first upscaled 2x, greyscaled and contrast-
@@ -555,12 +579,17 @@ function fuzzyFindItem(area) {
     var limit = known[k].tokens.length > 1 ? 4 : 2;
     /* A two-word item must have its words near each other ("SOP"
      * next to "IBRD"), and it beats a one-word match even when the
-     * one-word match is closer — "BBD" alone is not a Bed. */
-    if (known[k].tokens.length > 1 && lastPos - firstPos > 6) { ok = false; }
+     * one-word match is closer — "BBD" alone is not a Bed. Sparse
+     * text (PSM 11) puts each word on its own line, so the pair can
+     * be up to 12 words apart — "Sofa" in the item list, "Bed" in
+     * the Model value below it — and still be the same item. The
+     * span is returned so the caller can mark a scattered pair as
+     * "check this" rather than certain. */
+    if (known[k].tokens.length > 1 && lastPos - firstPos > 12) { ok = false; }
     if (ok && total <= limit) {
       var rank = known[k].tokens.length * 100 - total;
       if (!best || rank > best.rank) {
-        best = { label: known[k].label, score: total, end: lastEnd, rank: rank };
+        best = { label: known[k].label, score: total, end: lastEnd, rank: rank, span: lastPos - firstPos };
       }
     }
   }
@@ -684,6 +713,15 @@ function digitsAfterInvoiceLabel(after) {
    * digit, this is a longer number (e.g. the TRN) cut short. */
   if (/^\d/.test(line.slice(m[0].length))) { return null; }
   var raw = m[1].replace(/\s+$/, '');
+  /* A trailing pipe/letter is the next word, not a digit: on Inv
+   * 1197 "NO. 1197 INVOICE" came back as 11971, the I of INVOICE
+   * read as a 1. A letter only stands for a digit at the very start
+   * of the run (the leading 1 read as a pipe, "No. | 244") or
+   * between digits ("12I4") — never as the last character when the
+   * next word starts right after it. */
+  if (/[|Il]$/.test(raw) && /^[A-Za-z]/.test(line.slice(m[0].length))) {
+    raw = raw.slice(0, -1).replace(/\s+$/, '');
+  }
   var digits = raw.replace(/\s/g, '').replace(/[|Il]/g, '1');
   if (!/^\d{3,6}$/.test(digits)) { return null; }
   /* Repaired only when a pipe/letter stood in for a digit, or the
@@ -718,15 +756,26 @@ function parseReceiptText(text) {
   var invoiceConf = inv ? inv.confidence : 'low';
 
   var customerName, nameConf;
-  var nameM = /(?:Cust\.?\s*Name|Customer\s*Name)\s*[:.]?\s*([A-Za-z][A-Za-z .'\-]{0,40})/i.exec(text);
-  if (nameM) {
-    var rawName = nameM[1].replace(/[.\s]+$/, '').trim();
-    /* The LPO writes a phone number in the Customer Name box — that is
-     * a phone, not a name. The name on these receipts is handwritten,
-     * so it is ALWAYS "check this", even when it looks clean: on Inv
-     * 1244 "NAVEED" came back as "NAV ERD" / "NAV BO" / "NUNIT". */
-    if (!/^\d[\d\s\-]*$/.test(rawName) && rawName.length >= 2) {
-      customerName = rawName; nameConf = 'low';
+  /* The name is read ONLY from the same line as the "Cust.Name"
+   * label. The old regex let \s* run onto the next line, so a blank
+   * name box came back as the next line's words — "Date" on Inv
+   * 1197, "Lx custmob" on a garbled read. A captured value that is
+   * itself a form label is rejected the same way. */
+  var nameLabelM = /(?:Cust\.?\s*Name|Customer\s*Name)/i.exec(text);
+  if (nameLabelM) {
+    var nameLine = text.slice(nameLabelM.index).split('\n')[0];
+    var nameAfter = nameLine.slice(nameLabelM[0].length).replace(/^[\s.:;\-|]+/, '');
+    var nameCap = /^([A-Za-z][A-Za-z .'\-]{1,30})/.exec(nameAfter);
+    if (nameCap) {
+      var rawName = nameCap[1].replace(/[.\s]+$/, '').trim();
+      /* The LPO writes a phone number in the Customer Name box — that is
+       * a phone, not a name. The name on these receipts is handwritten,
+       * so it is ALWAYS "check this", even when it looks clean: on Inv
+       * 1244 "NAVEED" came back as "NAV ERD" / "NAV BO" / "NUNIT". */
+      if (/^[A-Z]/.test(rawName) && !/^\d[\d\s\-]*$/.test(rawName) && rawName.replace(/[^A-Za-z]/g, '').length >= 3 &&
+          !/^(cust|mob|date|total|invoice|tax|delivery|signature|order|policy|amount|rate|description|fabric|colour|color)\b/i.test(rawName)) {
+        customerName = rawName; nameConf = 'low';
+      }
     }
   }
 
@@ -752,6 +801,55 @@ function parseReceiptText(text) {
     }
   }
 
+  /* LPO form: the item is on the "Model" row ("Sofa Bed."), and the
+   * right-hand checklist also lists the words Sofa / Bed as labels —
+   * a bare "Bed" from that checklist must never become the item.
+   * So the Model row wins first, matched loosely (the label makes it
+   * a strong anchor: "Suda Bed" still counts as Sofa Bed). */
+  var item = '', itemConf = 'low', itemEnd = -1;
+  var modelM = /Model\s*[:.]?\s*([^\n]{1,40})/i.exec(text);
+  if (modelM) {
+    /* The value must be on the SAME line as the label: on a garbled
+     * read the Model value wraps onto the next line, and the next
+     * line ("| Ss Ra Bed,") is the checklist, not the model — taking
+     * it once made the item a bare "Bed". A line with nothing but
+     * punctuation after the label is skipped the same way. */
+    var modelLine = text.slice(modelM.index).split('\n')[0];
+    var modelValue = modelLine.replace(/^.*?Model\s*[:.]?\s*/i, '').replace(/^[\s|]+/, '').trim();
+    var modelKnown = [
+      { label: 'Pillow Cover', tokens: ['pillow', 'cover'] },
+      { label: 'Sofa Bed', tokens: ['sofa', 'bed'] },
+      { label: 'Sofa', tokens: ['sofa'] },
+      { label: 'Curtains', tokens: ['curtain'] },
+      { label: 'Marble', tokens: ['marble'] },
+      { label: 'Bed', tokens: ['bed'] },
+    ];
+    var modelWords = modelValue.match(/[A-Za-z]{2,}/g) || [];
+    if (modelWords.length) {
+    for (var mk = 0; mk < modelKnown.length && !item; mk++) {
+      var mTotal = 0, mOk = true;
+      for (var mt = 0; mt < modelKnown[mk].tokens.length; mt++) {
+        var md = 99;
+        for (var mi = 0; mi < modelWords.length; mi++) {
+          md = Math.min(md, levenshtein(modelKnown[mk].tokens[mt], modelWords[mi]));
+        }
+        if (md > 2) { mOk = false; break; }
+        mTotal += md;
+      }
+      /* A one-word item only counts when the Model value is (nearly)
+       * just that word — "Ss Ra Bed" is three words, so its "Bed"
+       * is a checklist word, not the model. */
+      if (mOk && modelKnown[mk].tokens.length === 1 && modelWords.length > 2) { mOk = false; }
+      if (mOk && mTotal <= 4) {
+        item = modelKnown[mk].label; itemConf = 'low';
+        var mAfter = text.slice(modelM.index + modelM[0].length, modelM.index + modelM[0].length + 80);
+        var mDim = /(\d{2,3}\s*x\s*\d{2,3})/.exec(mAfter) || /\b(\d{3})\b/.exec(mAfter);
+        if (mDim) { item += ' ' + mDim[1].replace(/\s/g, ''); }
+      }
+    }
+    }
+  }
+
   /* Item: only in the table area below the customer block, matched
    * fuzzily so a garbled read still counts ("SOP IBRD" = Sofa Bed).
    * The printed header "And Curtains Trading" is above that block
@@ -768,14 +866,24 @@ function parseReceiptText(text) {
   var tableArea = text.slice(tableAt);
   var tableEnd = tableArea.search(/\n\s*Delivery\b|ORDER POLICY|SUB\s*TOTAL|Total\s*AED/i);
   if (tableEnd !== -1) { tableArea = tableArea.slice(0, tableEnd); }
-  var item = '', itemConf = 'low', itemEnd = -1;
-  var fuzzy = fuzzyFindItem(tableArea);
+  var fuzzy = item ? null : fuzzyFindItem(tableArea);
   if (fuzzy) {
-    item = fuzzy.label; itemConf = fuzzy.score === 0 ? 'high' : 'low'; itemEnd = fuzzy.end;
-    var after = tableArea.slice(itemEnd, itemEnd + 45);
+    item = fuzzy.label;
+    /* A two-word item ("Sofa Bed") matched exactly, words close
+     * together, is the item row itself. A single word ("Bed") also
+     * matches the LPO's right-hand checklist, so it is only ever
+     * "check this" — the wrapped-Model case once came back as a
+     * confident "Bed". A scattered pair (words far apart in sparse
+     * text) is likewise only "check this": it may be the item, but
+     * the reader did not see the two words together. */
+    itemConf = (fuzzy.score === 0 && fuzzy.label.indexOf(' ') !== -1 && fuzzy.span <= 6) ? 'high' : 'low'; itemEnd = fuzzy.end;
+    /* A size after the item counts only on the SAME line: on Inv
+     * 1197 the "250" of the TOTAL line below once became part of
+     * the item ("Pillow Cover 250"). */
+    var after = tableArea.slice(itemEnd, itemEnd + 45).split('\n')[0];
     var dim = /(\d{2,3}\s*x\s*\d{2,3})/.exec(after) || /\b(\d{3})\b/.exec(after);
     if (dim) { item += ' ' + dim[1].replace(/\s/g, ''); }
-  } else {
+  } else if (!item) {
     var itemPatterns = [
       { re: /pillow\s*cover/i, label: 'Pillow Cover' },
       { re: /sofa\s*bed/i, label: 'Sofa Bed' },
@@ -788,17 +896,28 @@ function parseReceiptText(text) {
       var im = itemPatterns[i].re.exec(tableArea);
       if (im) {
         item = itemPatterns[i].label;
-        var after2 = tableArea.slice(im.index + im[0].length, im.index + im[0].length + 45);
+        var after2 = tableArea.slice(im.index + im[0].length, im.index + im[0].length + 45).split('\n')[0];
         var dim2 = /(\d{2,3}\s*x\s*\d{2,3})/.exec(after2) || /\b(\d{3})\b/.exec(after2);
         if (dim2) { item += ' ' + dim2[1].replace(/\s/g, ''); }
-        itemConf = 'high';
+        /* A two-word phrase ("Sofa Bed", "Pillow Cover") is the item
+         * row itself, so it can be trusted. A single word ("Bed",
+         * "Sofa") also matches the LPO's right-hand checklist, so
+         * it is only ever "check this". */
+        itemConf = itemPatterns[i].re.source.indexOf('\\s') !== -1 ? 'high' : 'low';
         break;
       }
     }
   }
 
+  /* Colour / fabric are only taken when the value is not itself
+   * another form label: on the LPO the "Fabric" read once came back
+   * as "Leg" (from the Leg Height row) — a label word is never a
+   * fabric, and never a colour. */
+  var LABEL_WORDS = /^(leg|wood|steel|bush|cushions?|paint|mdf|foam|sofa|bed|chaise|lounge|night|table|side|model|order|number|dimension|size|colou?r|fabric|type)$/i;
   var colourM = /Colou?r\s*[:.]?\s*([A-Za-z0-9\-]{3,20})/i.exec(text);
   var fabricM = /Fabric\s*[:.]?\s*([A-Za-z\-]{3,20})/i.exec(text);
+  var colourVal = (colourM && !LABEL_WORDS.test(colourM[1])) ? colourM[1] : undefined;
+  var fabricVal = (fabricM && !LABEL_WORDS.test(fabricM[1])) ? fabricM[1] : undefined;
 
   /* Amounts on this invoice, in the order they appear on the page:
    * line TOTAL (5000), VAT 5% (250), SUB TOTAL / Total AED (5250),
@@ -822,6 +941,12 @@ function parseReceiptText(text) {
    * "1" or "50" must never invent a total). Derived values are
    * marked "check this" — they were calculated, not read. */
   var derived = {};
+  /* Amounts are "high" confidence ONLY when they corroborate each
+   * other (total = advance + balance, or total = line total + VAT).
+   * A lone garbled read used to be marked "high" — on Inv 1197 the
+   * advance came back as 1150 instead of 150, on Inv 1244 the total
+   * as 255 / 595 instead of 5250. An uncorroborated amount is now
+   * always "check this", so staff never trust a wrong number. */
   function saneAmount(n) { return n !== undefined && n >= 100; }
   if (total === undefined && saneAmount(advance) && saneAmount(balance)) {
     total = advance + balance; derived.total = true;
@@ -834,6 +959,16 @@ function parseReceiptText(text) {
   }
   if (balance === undefined && saneAmount(total) && saneAmount(advance) && total > advance) {
     balance = total - advance; derived.balance = true;
+  }
+  /* Corroboration is checked AFTER the fill above, so a total derived
+   * from advance + balance still counts as agreement for the two
+   * values that were actually read — only the derived one stays low. */
+  var amountsAgree = (saneAmount(total) && saneAmount(advance) && saneAmount(balance) && total === advance + balance) ||
+    (saneAmount(total) && saneAmount(lineTotal) && saneAmount(vat) && total === lineTotal + vat);
+  function amountConf(which) {
+    if (which === undefined) { return 'low'; }
+    if (derived[which]) { return 'low'; }
+    return amountsAgree ? 'high' : 'low';
   }
 
   var service = 'furniture';
@@ -853,11 +988,11 @@ function parseReceiptText(text) {
       ? { value: phoneDisplay(customerPhone), digits: customerPhone, confidence: phoneConf }
       : null,
     item: ocrField(item, itemConf),
-    total: ocrField(total, total !== undefined ? (derived.total ? 'low' : 'high') : 'low'),
-    advance: ocrField(advance, advance !== undefined ? (derived.advance ? 'low' : 'high') : 'low'),
-    balance: ocrField(balance, balance !== undefined ? (derived.balance ? 'low' : 'high') : 'low'),
-    colour: ocrField(colourM ? colourM[1] : undefined, 'low'),
-    fabric: ocrField(fabricM ? fabricM[1] : undefined, 'low'),
+    total: ocrField(total, amountConf('total')),
+    advance: ocrField(advance, amountConf('advance')),
+    balance: ocrField(balance, amountConf('balance')),
+    colour: ocrField(colourVal, 'low'),
+    fabric: ocrField(fabricVal, 'low'),
     service: service,
     deadline: deadline,
     deadlineSource: deadlineSource,
@@ -938,13 +1073,14 @@ function preprocessReceiptImage(file) {
   });
 }
 
-/* Merges two reads of the same photo, field by field. On Inv 1244
- * neither single read is good on its own: the raw photo reads the
+/* Merges reads of the same photo, field by field. On Inv 1244
+ * no single read is good on its own: the raw photo reads the
  * invoice number (1244) but not the item, while the cleaned photo
- * reads "Sofa Bed" but loses the invoice number. A field with
- * "high" confidence wins over "low"; a tie keeps the raw photo's
- * read. The deadline is recomputed from the merged dates, and the
- * raw text of both passes is kept for the staff review panel. */
+ * reads "Sofa Bed" but loses the invoice number, and the PSM 11
+ * pass finds the item when both PSM 6 passes miss it. A field with
+ * "high" confidence wins over "low"; a tie keeps the earlier
+ * pass's read. The deadline is recomputed from the merged dates, and
+ * the raw text of all passes is kept for the staff review panel. */
 var MERGE_FIELDS = ['invoiceNo', 'saleDate', 'deliveryDate', 'customerName',
   'customerPhone', 'item', 'total', 'advance', 'balance', 'colour', 'fabric'];
 function mergeParsedReceipts(a, b) {
@@ -981,13 +1117,19 @@ function mergeParsedReceipts(a, b) {
 /* Reads a receipt photo in the browser. Never throws a raw library
  * error at the caller — failures return as a rejected promise with a
  * plain message, and the staff page falls back to manual entry.
- * Tesseract settings for this form, measured on Inv 1244:
+ * Tesseract settings for this form, measured on the three real
+ * receipts (Inv 1244, LPO 1234, Inv 1197) with Tesseract 5.3.4:
  * page-segmentation mode 6 (one uniform text block — mode 3, the
- * default, read far less of this invoice) and preserved word spaces,
+ * default, read far less of these invoices) and preserved word spaces,
  * so "21/11/26" and "Sofa Bed" are less likely to run together.
- * Two passes are run and merged field by field (see
- * mergeParsedReceipts): the photo as taken, then the cleaned photo.
- * If the second pass fails, the first pass stands on its own. */
+ * THREE passes are run and merged field by field (see
+ * mergeParsedReceipts): the photo as taken (PSM 6), the cleaned photo
+ * (2x upscale, grey, contrast — PSM 6), and the photo as taken again
+ * with PSM 11 (sparse text). The third pass is what finds the item
+ * when PSM 6 misses it — "Sofa Bed" on Inv 1244 and on the LPO, and
+ * the invoice number on Inv 1197 — while the first two passes hold
+ * the invoice number and the amounts. If a later pass fails, the
+ * earlier passes stand on their own. */
 function runReceiptOcr(file, onProgress) {
   return loadTesseract().then(function (Tesseract) {
     if (!Tesseract || !Tesseract.recognize) {
@@ -1000,32 +1142,35 @@ function runReceiptOcr(file, onProgress) {
       tessedit_pageseg_mode: '6',
       preserve_interword_spaces: '1',
     };
-    function read(image, base) {
+    function read(image, base, span, psm) {
       return Tesseract.recognize(image, 'eng', Object.assign({}, opts, {
+        tessedit_pageseg_mode: psm || '6',
         logger: function (m) {
           if (onProgress && m && m.status === 'recognizing text' && typeof m.progress === 'number') {
-            onProgress(Math.round(base + m.progress * 50));
+            onProgress(Math.round(base + m.progress * span));
           }
         },
       })).then(function (result) {
         return result && result.data ? String(result.data.text || '') : '';
       });
     }
-    return read(file, 0).then(function (text1) {
+    return read(file, 0, 34).then(function (text1) {
       return preprocessReceiptImage(file).then(function (image) {
-        return read(image, 50).then(function (text2) {
-          return { text1: text1, text2: text2 };
-        }, function () { return { text1: text1, text2: '' }; });
+        return read(image, 34, 33).then(function (text2) {
+          return read(file, 67, 33, '11').then(function (text3) {
+            return { text1: text1, text2: text2, text3: text3 };
+          }, function () { return { text1: text1, text2: text2, text3: '' }; });
+        }, function () { return { text1: text1, text2: '', text3: '' }; });
       });
     });
   }).then(function (texts) {
-    var text1 = texts.text1 || '', text2 = texts.text2 || '';
-    if (!text1.trim() && !text2.trim()) {
+    var text1 = texts.text1 || '', text2 = texts.text2 || '', text3 = texts.text3 || '';
+    if (!text1.trim() && !text2.trim() && !text3.trim()) {
       throw new Error('No text could be read from this photo. Try a clearer, brighter photo — or type the details by hand below.');
     }
-    var parsed = text2.trim()
-      ? mergeParsedReceipts(parseReceiptText(text1), parseReceiptText(text2))
-      : parseReceiptText(text1);
+    var parsed = parseReceiptText(text1);
+    if (text2.trim()) { parsed = mergeParsedReceipts(parsed, parseReceiptText(text2)); }
+    if (text3.trim()) { parsed = mergeParsedReceipts(parsed, parseReceiptText(text3)); }
     return { text: parsed.rawText, confidence: null, parsed: parsed };
   });
 }
@@ -1295,8 +1440,21 @@ function ocrReviewField(label, cls, type, f, extra) {
 /* Shared review panel for a parsed receipt. `forNew` adds the
  * service/email/area fields a walk-in order needs. */
 function ocrReviewHTML(parsed, forNew, confidenceNote) {
+  /* When the photo barely read at all, say so plainly at the top —
+   * staff should type from the photo, not trust the few values
+   * that did come back. On the three real receipts the reader gets
+   * about half the fields, and the handwritten date and phone
+   * almost never read, so this banner is the normal case, not an
+   * error. */
+  var filled = ['saleDate', 'invoiceNo', 'customerName', 'customerPhone', 'item', 'total']
+    .filter(function (k) { return parsed[k] && parsed[k].value !== undefined && parsed[k].value !== null && parsed[k].value !== ''; }).length;
   var html = '<div class="ocr-review">' +
     (confidenceNote ? '<p class="note">' + esc(confidenceNote) + '</p>' : '') +
+    (filled <= 2
+      ? '<p class="note"><strong>Only ' + filled + ' of the main details could be read from this photo.</strong> ' +
+        'Handwriting on these receipts is hard for the reader — please type the missing details from the photo below. ' +
+        'Nothing here is saved until you tap "Check done".</p>'
+      : '') +
     '<h4>Check what was read — before anything is sent</h4>' +
     '<p class="note">Handwriting is not read perfectly. Check every value below and fix any that are wrong. ' +
     'Fields marked "check this" or "not found" need your eyes most. ' +
