@@ -140,6 +140,60 @@ async function getOrder(id) {
   return doc.exists ? orderFromDoc(doc) : null;
 }
 
+/**
+ * Drive intake records (collection `driveReceipts`, doc id = Drive
+ * file id): one per photo found in the "Humble Home Receipts"
+ * folder, so a photo is never read twice. Pending receipts
+ * (collection `pendingReceipts`, same doc id) hold the Gemini read
+ * for staff to check — they are NOT orders and send nothing until
+ * staff review them on the staff page and create the order.
+ */
+async function listDriveReceiptIds() {
+  const firestore = getDb();
+  if (!firestore) { throw new Error('Firestore is not configured'); }
+  const snap = await firestore.collection('driveReceipts').select().get();
+  // Only 'read' and 'too-big' are final. 'needs-gemini', 'quota-hit'
+  // and 'failed' must be retried on the next run once the key/quota
+  // is fixed — so they are NOT counted as processed here.
+  return snap.docs
+    .filter((d) => { const s = (d.data() || {}).status; return s === 'read' || s === 'too-big'; })
+    .map((d) => d.id);
+}
+
+async function saveDriveReceipt(record) {
+  const firestore = getDb();
+  if (!firestore) { throw new Error('Firestore is not configured'); }
+  if (!record || !record.fileId) { throw new Error('Drive receipt needs a fileId'); }
+  await firestore.collection('driveReceipts').doc(String(record.fileId)).set(
+    Object.assign({ updatedAt: new Date().toISOString() }, record), { merge: true });
+  return record;
+}
+
+async function savePendingReceipt(record) {
+  const firestore = getDb();
+  if (!firestore) { throw new Error('Firestore is not configured'); }
+  if (!record || !record.id) { throw new Error('Pending receipt needs an id'); }
+  await firestore.collection('pendingReceipts').doc(String(record.id)).set(
+    Object.assign({ updatedAt: new Date().toISOString() }, record), { merge: true });
+  return record;
+}
+
+async function listPendingReceipts() {
+  const firestore = getDb();
+  if (!firestore) { throw new Error('Firestore is not configured'); }
+  const snap = await firestore.collection('pendingReceipts')
+    .where('status', '==', 'pending-review').orderBy('createdAt', 'desc').limit(20).get();
+  return snap.docs.map((d) => { const data = d.data() || {}; data.id = d.id; return data; });
+}
+
+async function markPendingReceipt(id, status) {
+  const firestore = getDb();
+  if (!firestore) { throw new Error('Firestore is not configured'); }
+  await firestore.collection('pendingReceipts').doc(String(id)).set(
+    { status, updatedAt: new Date().toISOString() }, { merge: true });
+  return { id: String(id), status };
+}
+
 /** Mark a reminder sent — the cron writes this AFTER a successful send. */
 async function markReminderSent(id, info) {
   const firestore = getDb();
@@ -181,4 +235,4 @@ async function markReminderWhatsappSent(id, info) {
   return patch;
 }
 
-module.exports = { storeConfigured, storeError, listOrders, saveOrder, saveOrders, getOrder, markReminderSent, markReminderEmailSent, markReminderWhatsappSent, cleanOrder };
+module.exports = { storeConfigured, storeError, listOrders, saveOrder, saveOrders, getOrder, markReminderSent, markReminderEmailSent, markReminderWhatsappSent, cleanOrder, listDriveReceiptIds, saveDriveReceipt, savePendingReceipt, listPendingReceipts, markPendingReceipt };

@@ -376,14 +376,19 @@ function bindDatePicker() {
   });
 }
 
-/* ---------- receipt OCR (in-browser, Tesseract.js) ----------
- * Staff uploads a receipt photo; Tesseract.js reads it in the browser
- * and parseReceiptText() pulls out the fields. Nothing is applied until
- * staff check and correct the values in the review panel and tap
- * "Use these details" — and the manual fields below the panel ALWAYS
- * stay visible and editable, so staff can type or fix any field by hand
- * whether OCR worked or not. If the OCR library cannot load (offline),
- * the flow falls back to those manual fields entirely.
+/* ---------- receipt OCR: Gemini Flash (free) first, Tesseract.js fallback ----------
+ * Staff uploads a receipt photo; the server reads it with Gemini
+ * Flash on the FREE API tier (POST /api/receipts/read — key stays
+ * on the server, no billing, no Premium, no paid model, ever).
+ * If Gemini is not configured, or its free-tier quota is hit
+ * (HTTP 429), the read falls back to Tesseract.js in the browser —
+ * never to a paid model. parseReceiptText() pulls out the fields.
+ * Nothing is applied until staff check and correct the values in
+ * the review panel and tap "Use these details" — and the manual
+ * fields below the panel ALWAYS stay visible and editable, so staff
+ * can type or fix any field by hand whether the read worked or not.
+ * If neither reader works (offline), the flow falls back to those
+ * manual fields entirely.
  *
  * Handwriting limit (stated in the UI and README, do not claim more):
  * these are handwritten paper receipts. Printed headers, dates and
@@ -1130,7 +1135,54 @@ function mergeParsedReceipts(a, b) {
  * the invoice number on Inv 1197 — while the first two passes hold
  * the invoice number and the amounts. If a later pass fails, the
  * earlier passes stand on their own. */
+/* Reads a receipt photo with Gemini Flash (free tier) via the
+ * server — the key never reaches the browser. Returns the same
+ * shape as the Tesseract read ({text, parsed, confidence}), so the
+ * review panel is unchanged. Any failure rejects, and the caller
+ * falls back to Tesseract. */
+function readReceiptViaGemini(file, onProgress) {
+  if (onProgress) { onProgress(10); }
+  return new Promise(function (resolve, reject) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var dataUrl = String(reader.result || '');
+      var base64 = dataUrl.indexOf(',') !== -1 ? dataUrl.slice(dataUrl.indexOf(',') + 1) : '';
+      if (!base64) { reject(new Error('Could not read the photo file.')); return; }
+      if (onProgress) { onProgress(40); }
+      fetch('/api/receipts/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: base64, mimeType: file.type || 'image/jpeg' }),
+      }).then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+        .then(function (out) {
+          if (onProgress) { onProgress(90); }
+          if (out.status !== 200 || !out.data || !out.data.parsed) {
+            reject(new Error(out.data && out.data.error ? out.data.error : 'Gemini read failed.'));
+            return;
+          }
+          var parsed = out.data.parsed;
+          parsed.rawText = out.data.rawText || '';
+          resolve({ text: parsed.rawText, confidence: null, parsed: parsed, source: 'Gemini Flash (free)' });
+        }).catch(function (e) { reject(e); });
+    };
+    reader.onerror = function () { reject(new Error('Could not read the photo file.')); };
+    reader.readAsDataURL(file);
+  });
+}
+
+/* Reads a receipt photo: Gemini Flash (free) first when the server
+ * has it configured, otherwise — or if Gemini fails or its free
+ * quota is hit — Tesseract.js in the browser. Never a paid model. */
 function runReceiptOcr(file, onProgress) {
+  if (cloudStatus.gemini) {
+    return readReceiptViaGemini(file, onProgress).catch(function () {
+      return runReceiptOcrTesseract(file, onProgress);
+    });
+  }
+  return runReceiptOcrTesseract(file, onProgress);
+}
+
+function runReceiptOcrTesseract(file, onProgress) {
   return loadTesseract().then(function (Tesseract) {
     if (!Tesseract || !Tesseract.recognize) {
       throw new Error('The OCR library loaded but cannot read photos in this browser. Type the details by hand below.');
@@ -1348,6 +1400,8 @@ function fetchCloudStatus() {
       checked: true,
       enabled: !!cfg.cloudConfigured,
       auto: !!cfg.autoReminders,
+      gemini: !!cfg.geminiConfigured,
+      drive: !!cfg.driveConfigured,
       templateName: cfg.templateName || 'humble_home_delivery_reminder',
     };
     return cloudStatus;
@@ -1900,6 +1954,7 @@ function renderNewReceiptPanel() {
         }
         var order = createReceiptOrder(values, newReceiptOcr.parsed,
           newReceiptOcr.photoDataUrl, newReceiptOcr.photoName);
+        if (newReceiptOcr.pendingId) { dismissDrivePending(newReceiptOcr.pendingId); }
         newReceiptOcr = null;
         renderNewReceiptPanel();
         renderStaff();
@@ -1947,6 +2002,75 @@ function renderNewReceiptPanel() {
   } else {
     box.innerHTML = '';
   }
+}
+
+/* ---------- Receipts from the Google Drive folder ----------
+ * The daily job reads new photos from the ONE Drive folder
+ * "Humble Home Receipts" with Gemini Flash (free) and stores each
+ * read as a pending receipt. They are NOT orders and send nothing
+ * until staff review one here — the same review panel as an
+ * uploaded photo — and tap "Check done". Dismissing removes it
+ * from the list (the photo stays in Drive). */
+var drivePendingList = [];
+function fetchDrivePending() {
+  var box = document.getElementById('drive-receipts');
+  if (!box || !cloudStatus.enabled) { return; }
+  fetch('/api/receipts/pending', { cache: 'no-store' }).then(function (r) { return r.json(); })
+    .then(function (data) {
+      drivePendingList = Array.isArray(data.pending) ? data.pending : [];
+      renderDrivePending();
+    }).catch(function () { /* Drive list is optional — upload still works */ });
+}
+function renderDrivePending() {
+  var box = document.getElementById('drive-receipts');
+  if (!box) { return; }
+  if (!drivePendingList.length) { box.innerHTML = ''; box.hidden = true; return; }
+  box.hidden = false;
+  var html = '<h3>2 — Receipts from Google Drive</h3>' +
+    '<p class="note">Photos dropped in the “Humble Home Receipts” Drive folder, already read. ' +
+    'Check one, fix anything wrong, then create the order — nothing here is an order yet.</p>';
+  drivePendingList.forEach(function (p) {
+    var parsed = p.parsed || {};
+    var item = parsed.item && parsed.item.value ? parsed.item.value : '';
+    var name = parsed.customerName && parsed.customerName.value ? parsed.customerName.value : '';
+    html += '<div class="order-card"><p><strong>' + esc(p.fileName || p.id) + '</strong>' +
+      (item ? '<br>' + esc(item) : '') + (name ? ' · ' + esc(name) : '') +
+      (p.deadline ? '<br>Deadline: <strong>' + esc(p.deadline) + '</strong>' +
+        (p.deadlineSource === 'written' ? ' (written delivery date)' : ' (sale + 7 days)') +
+        ' · Reminder due ' + esc(p.reminderDate || '') : '<br><em>No sale date was read — check it by hand.</em>') +
+      '</p><div class="actions">' +
+      '<button type="button" class="btn-primary" data-drive-review="' + esc(p.id) + '">Review this receipt</button> ' +
+      '<button type="button" class="btn-outline" data-drive-dismiss="' + esc(p.id) + '">Dismiss</button>' +
+      '</div></div>';
+  });
+  box.innerHTML = html;
+  box.querySelectorAll('[data-drive-review]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var p = drivePendingList.find(function (x) { return x.id === btn.getAttribute('data-drive-review'); });
+      if (!p || !p.parsed) { return; }
+      p.parsed.rawText = p.parsed.rawText || '';
+      newReceiptOcr = {
+        status: 'done', text: p.parsed.rawText, parsed: p.parsed, confidence: null,
+        photoDataUrl: '', photoName: p.fileName || p.id, pendingId: p.id,
+      };
+      renderNewReceiptPanel();
+      var card = document.getElementById('new-receipt-card');
+      if (card && card.scrollIntoView) { card.scrollIntoView(); }
+      toast('Receipt from Drive loaded below — check it, then create the order.');
+    });
+  });
+  box.querySelectorAll('[data-drive-dismiss]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      dismissDrivePending(btn.getAttribute('data-drive-dismiss'));
+    });
+  });
+}
+function dismissDrivePending(id) {
+  fetch('/api/receipts/pending', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: id, action: 'dismiss' }),
+  }).catch(function () { /* list refreshes next time anyway */ })
+    .then(function () { fetchDrivePending(); });
 }
 
 function startNewReceiptOcr(file, photoDataUrl) {
@@ -2074,5 +2198,6 @@ showPage();
 // is set up this is a no-op and the app works on localStorage alone.
 fetchCloudStatus().then(function () {
   if (!cloudStatus.enabled) { return; }
+  fetchDrivePending();
   return loadOrdersFromCloud();
 }).then(function () { showPage(); }).catch(function () { /* localStorage fallback */ });

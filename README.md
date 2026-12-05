@@ -35,7 +35,11 @@ so it runs anywhere a static site runs.
    from the receipt. For an order already placed online, staff type the
    sale date by hand on its card instead of re-uploading the receipt
    (that would make a second order). The app reads the photo in the
-   browser with Tesseract.js (CDN) and auto-fills the sale date, invoice
+   browser with Gemini Flash on the FREE API tier first (server-side,
+   key in Vercel env vars only — no billing, no Premium, no paid
+   model, ever; see SETUP-GEMINI-FREE-READER.md), falling back to
+   Tesseract.js (CDN) in the browser when Gemini is not set up or
+   its free quota is used up for the day. It auto-fills the sale date, invoice
    number, customer name and mobile, item, total, advance and balance.
    Staff see what was read in a **"Check what was read" panel, fix any
    wrong value, then tap "Use these details"** — nothing is sent to the
